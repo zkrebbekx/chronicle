@@ -29,7 +29,7 @@ func TestExclusionConstraint(t *testing.T) {
 		store := newStore(t, db)
 		l := chronicle.NewLog(store)
 
-		if _, err := l.Put(ctx, "employee", "e1", []byte(`{"grade":"L3"}`), march, time.Time{}, alice); err != nil {
+		if _, err := l.Put(ctx, "employee", "e1", []byte(`{"grade":"L3"}`), march(), time.Time{}, alice()); err != nil {
 			t.Fatalf("first Put failed: %v", err)
 		}
 
@@ -37,7 +37,7 @@ func TestExclusionConstraint(t *testing.T) {
 			// The new record and two remainders cover the same stretch of
 			// valid time as the record being replaced, so this is the shape of
 			// write the constraint has the most to say about.
-			_, err := l.Put(ctx, "employee", "e1", []byte(`{"grade":"L4"}`), may, july, alice)
+			_, err := l.Put(ctx, "employee", "e1", []byte(`{"grade":"L4"}`), may(), july(), alice())
 			t.Run("then it is accepted", func(t *testing.T) {
 				if err != nil {
 					t.Fatalf("a correct split was rejected: %v", err)
@@ -52,8 +52,8 @@ func TestExclusionConstraint(t *testing.T) {
 
 		t.Run("when many splits accumulate", func(t *testing.T) {
 			for i := range 20 {
-				from := march.AddDate(0, i%7, 0)
-				_, err := l.Put(ctx, "employee", "e1", fmt.Appendf(nil, `{"n":%d}`, i), from, from.AddDate(0, 3, 0), alice)
+				from := march().AddDate(0, i%7, 0)
+				_, err := l.Put(ctx, "employee", "e1", fmt.Appendf(nil, `{"n":%d}`, i), from, from.AddDate(0, 3, 0), alice())
 				if err != nil {
 					t.Fatalf("Put %d failed: %v", i, err)
 				}
@@ -81,9 +81,9 @@ func TestExclusionConstraint(t *testing.T) {
 	t.Run("given a split written in the order DESIGN.md describes", func(t *testing.T) {
 		t.Run("when the replacement is inserted before its predecessor is closed", func(t *testing.T) {
 			store := newStore(t, db)
-			seedCurrent(ctx, t, db, store.Table(), "old", march, july)
+			seedCurrent(ctx, t, db, store.Table(), "old", march(), july())
 
-			err := splitInsertFirst(ctx, db, store.Table(), "old", "new", march, july)
+			err := splitInsertFirst(ctx, db, store.Table(), "old", "new", march(), july())
 			t.Run("then the deferred constraint accepts it", func(t *testing.T) {
 				if err != nil {
 					t.Fatalf("a correct split was rejected: %v\n"+
@@ -97,10 +97,10 @@ func TestExclusionConstraint(t *testing.T) {
 	t.Run("given the same constraint made non-deferrable", func(t *testing.T) {
 		t.Run("when the same split is attempted", func(t *testing.T) {
 			store := newStore(t, db)
-			seedCurrent(ctx, t, db, store.Table(), "old", march, july)
+			seedCurrent(ctx, t, db, store.Table(), "old", march(), july())
 			makeConstraintImmediate(ctx, t, db, store.Table())
 
-			err := splitInsertFirst(ctx, db, store.Table(), "old", "new", march, july)
+			err := splitInsertFirst(ctx, db, store.Table(), "old", "new", march(), july())
 			t.Run("then an ordinary correct split is rejected mid-write", func(t *testing.T) {
 				if err == nil {
 					t.Fatal("the split succeeded under a per-statement check, so the deferral " +
@@ -116,7 +116,7 @@ func TestExclusionConstraint(t *testing.T) {
 	t.Run("given an overlapping row injected behind the library's back", func(t *testing.T) {
 		store := newStore(t, db)
 		l := chronicle.NewLog(store)
-		if _, err := l.Put(ctx, "employee", "e1", []byte(`{"grade":"L3"}`), march, july, alice); err != nil {
+		if _, err := l.Put(ctx, "employee", "e1", []byte(`{"grade":"L3"}`), march(), july(), alice()); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 
@@ -133,7 +133,7 @@ func TestExclusionConstraint(t *testing.T) {
 			_, err = tx.ExecContext(ctx, `INSERT INTO `+store.Table()+
 				` (id, kind, entity_id, data, valid_from, valid_to, tx_from, actor_id, intent)`+
 				` VALUES ('injected', 'employee', 'e1', NULL, $1, $2, now(), 'intruder', 0)`,
-				april, june)
+				april(), june())
 
 			t.Run("then the statement itself succeeds, because the check is deferred", func(t *testing.T) {
 				if err != nil {
@@ -171,10 +171,10 @@ func TestExclusionConstraint(t *testing.T) {
 	t.Run("given a superseded record overlapping a current one", func(t *testing.T) {
 		store := newStore(t, db)
 		l := chronicle.NewLog(store)
-		if _, err := l.Put(ctx, "employee", "e1", []byte("v1"), march, july, alice); err != nil {
+		if _, err := l.Put(ctx, "employee", "e1", []byte("v1"), march(), july(), alice()); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
-		if _, err := l.Put(ctx, "employee", "e1", []byte("v2"), march, july, bob); err != nil {
+		if _, err := l.Put(ctx, "employee", "e1", []byte("v2"), march(), july(), bob()); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 
@@ -212,7 +212,7 @@ func TestExclusionConstraint(t *testing.T) {
 		t.Run("when it is inserted directly", func(t *testing.T) {
 			_, err := db.ExecContext(ctx, `INSERT INTO `+store.Table()+
 				` (id, kind, entity_id, valid_from, valid_to, tx_from, actor_id, intent)`+
-				` VALUES ('empty', 'employee', 'e1', $1, $1, now(), 'a', 0)`, march)
+				` VALUES ('empty', 'employee', 'e1', $1, $1, now(), 'a', 0)`, march())
 			t.Run("then the check constraint rejects it", func(t *testing.T) {
 				// An empty range overlaps nothing, so the exclusion constraint
 				// would let it through, and it would then sit in the log

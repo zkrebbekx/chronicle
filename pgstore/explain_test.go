@@ -44,7 +44,7 @@ func TestQueryPlans(t *testing.T) {
 			// The hot path: what every write plans against.
 			query: `SELECT id FROM ` + table + ` WHERE kind = $1 AND entity_id = $2
 			        AND tx_to IS NULL AND valid && tstzrange($3::timestamptz, $4::timestamptz, '[)')`,
-			args: []any{"employee", "e0042", march, july},
+			args: []any{"employee", "e0042", march(), july()},
 			want: "_no_overlap",
 		},
 		{
@@ -68,7 +68,7 @@ func TestQueryPlans(t *testing.T) {
 			query: `SELECT id FROM ` + table + `
 			        WHERE (tx_from, COALESCE(valid_from, '-infinity'::timestamptz), id) > ($1::timestamptz, $2::timestamptz, $3::text COLLATE "C")
 			        ORDER BY tx_from, COALESCE(valid_from, '-infinity'::timestamptz), id LIMIT 50`,
-			args: []any{time.Now().UTC(), march, "zzz"},
+			args: []any{time.Now().UTC(), march(), "zzz"},
 			want: "_order",
 		},
 		{
@@ -81,7 +81,7 @@ func TestQueryPlans(t *testing.T) {
 			name: "a point lookup on the valid axis for one entity",
 			query: `SELECT id FROM ` + table + ` WHERE kind = $1 AND entity_id = $2
 			        AND valid @> $3::timestamptz AND tx @> $4::timestamptz`,
-			args: []any{"employee", "e0042", may, time.Now().UTC()},
+			args: []any{"employee", "e0042", may(), time.Now().UTC()},
 			want: "_valid_gist",
 		},
 	}
@@ -125,7 +125,7 @@ func seedForPlanning(ctx context.Context, t *testing.T, db *sql.DB, table string
 			CASE WHEN e = 42 AND g = 0 THEN 'u-rare' ELSE 'u-common' END,
 			0
 		FROM generate_series(1, 2000) e, generate_series(0, 4) g`,
-		march, time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
+		march(), time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("seeding the planning fixture: %v", err)
 	}

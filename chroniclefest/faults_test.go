@@ -173,10 +173,10 @@ func (s *zeroTx) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Ti
 // to every as-of query rather than merely historical.
 type frozenTx struct{ base }
 
-var frozen = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+func frozen() time.Time { return time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC) }
 
 func (s *frozenTx) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Time, error) {
-	req.TxAt = frozen
+	req.TxAt = frozen()
 	return s.inner().Apply(ctx, req)
 }
 
@@ -330,20 +330,19 @@ func (s *mapRecords) Query(ctx context.Context, q chronicle.Query) ([]chronicle.
 // everything except a look at the round trip and a query far enough out.
 type sentinelValidBounds struct{ base }
 
-var (
-	farPast   = time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
-	farFuture = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
-)
+func farPast() time.Time { return time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+func farFuture() time.Time { return time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC) }
 
 func (s *sentinelValidBounds) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Time, error) {
 	return s.inner().Apply(ctx, planWith(req, func(w chronicle.Write) chronicle.Write {
 		w.Insert = slices.Clone(w.Insert)
 		for i := range w.Insert {
 			if w.Insert[i].ValidFrom.IsZero() {
-				w.Insert[i].ValidFrom = farPast
+				w.Insert[i].ValidFrom = farPast()
 			}
 			if w.Insert[i].ValidTo.IsZero() {
-				w.Insert[i].ValidTo = farFuture
+				w.Insert[i].ValidTo = farFuture()
 			}
 		}
 		return w
@@ -756,7 +755,7 @@ func (s *phantomRow) Query(ctx context.Context, q chronicle.Query) ([]chronicle.
 	}
 	ghost := chronicle.Record{
 		ID: "phantom", Kind: q.Kind, EntityID: q.EntityID,
-		Data: []byte("{}"), TxFrom: frozen, Actor: chronicle.Actor{ID: "u-nobody"},
+		Data: []byte("{}"), TxFrom: frozen(), Actor: chronicle.Actor{ID: "u-nobody"},
 	}
 	return []chronicle.Record{ghost}, chronicle.EncodeCursor(ghost), nil
 }

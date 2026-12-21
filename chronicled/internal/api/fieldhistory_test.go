@@ -56,7 +56,7 @@ func TestFieldHistoryHTTP(t *testing.T) {
 	if !first.To.Present || string(first.To.Value) != "50000" {
 		t.Fatalf("first change to = %+v, want present 50000", first.To)
 	}
-	if first.Intent != "assert" || first.Actor.ID != writerActor.ID || first.TxAt != firstTx {
+	if first.Intent != "assert" || first.Actor.ID != writerActor().ID || first.TxAt != firstTx {
 		t.Fatalf("first change = %+v, want assert by the writer at %s", first, firstTx)
 	}
 
@@ -64,7 +64,7 @@ func TestFieldHistoryHTTP(t *testing.T) {
 	if string(second.From.Value) != "50000" || string(second.To.Value) != "55000" {
 		t.Fatalf("second change = %+v, want 50000 -> 55000", second)
 	}
-	if second.Intent != "correction" || second.Actor.ID != adminActor.ID || second.TxAt != corrTx {
+	if second.Intent != "correction" || second.Actor.ID != adminActor().ID || second.TxAt != corrTx {
 		t.Fatalf("second change = %+v, want correction by the admin at %s", second, corrTx)
 	}
 	if second.ValidFrom == "" {

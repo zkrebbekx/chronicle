@@ -45,7 +45,9 @@ func benchStore(b *testing.B) *pgstore.Store {
 	return store
 }
 
-var benchActor = chronicle.Actor{ID: "u-bench", Type: "service", Name: "bench"}
+func benchActor() chronicle.Actor {
+	return chronicle.Actor{ID: "u-bench", Type: "service", Name: "bench"}
+}
 
 // BenchmarkApplyHeavyOverlap writes repeatedly into one entity's timeline, so
 // that every write supersedes several records and emits remainders for both
@@ -61,17 +63,16 @@ func BenchmarkApplyHeavyOverlap(b *testing.B) {
 	// against many overlapping records rather than against an empty entity.
 	for i := range 32 {
 		from := base.AddDate(0, i, 0)
-		if _, err := l.Put(ctx, "employee", "hot", []byte(`{"seed":true}`), from, from.AddDate(0, 1, 0), benchActor); err != nil {
+		if _, err := l.Put(ctx, "employee", "hot", []byte(`{"seed":true}`), from, from.AddDate(0, 1, 0), benchActor()); err != nil {
 			b.Fatalf("seeding: %v", err)
 		}
 	}
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		// A wide interval crossing many existing segments.
 		from := base.AddDate(0, i%24, 0)
 		_, err := l.Put(ctx, "employee", "hot",
-			fmt.Appendf(nil, `{"n":%d}`, i), from, from.AddDate(0, 8, 0), benchActor)
+			fmt.Appendf(nil, `{"n":%d}`, i), from, from.AddDate(0, 8, 0), benchActor())
 		if err != nil {
 			b.Fatalf("Put: %v", err)
 		}
@@ -87,10 +88,9 @@ func BenchmarkApplyDisjoint(b *testing.B) {
 	l := chronicle.NewLog(store)
 	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		_, err := l.Put(ctx, "employee", fmt.Sprintf("e%d", i),
-			[]byte(`{"v":1}`), base, base.AddDate(1, 0, 0), benchActor)
+			[]byte(`{"v":1}`), base, base.AddDate(1, 0, 0), benchActor())
 		if err != nil {
 			b.Fatalf("Put: %v", err)
 		}
@@ -110,8 +110,7 @@ func BenchmarkGetAsOf(b *testing.B) {
 	l := chronicle.NewLog(store)
 	at := base.AddDate(0, 6, 0)
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := l.Get(ctx, "employee", "deep", chronicle.ValidAt(at)); err != nil {
 			b.Fatalf("Get: %v", err)
 		}
@@ -133,7 +132,7 @@ func BenchmarkQueryPaged(b *testing.B) {
 		b.Run(fmt.Sprintf("page-%d", size), func(b *testing.B) {
 			var pages int
 			start := time.Now()
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				var cursor chronicle.Cursor
 				for {
 					_, next, err := store.Query(ctx, chronicle.Query{
@@ -183,8 +182,7 @@ func BenchmarkQueryLastPage(b *testing.B) {
 		cursor = next
 	}
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, _, err := store.Query(ctx, chronicle.Query{
 			Kind: "employee", EntityID: "tail", Limit: 100, After: cursor,
 		})
@@ -210,7 +208,7 @@ func seedDeepHistory(ctx context.Context, b *testing.B, store *pgstore.Store, en
 			Data:      []byte(`{"v":1}`),
 			ValidFrom: base,
 			ValidTo:   base.AddDate(1, 0, 0),
-			Actor:     benchActor,
+			Actor:     benchActor(),
 		}
 		if i < n-1 {
 			rec.TxTo = time.Now().UTC().Add(time.Duration(i)*time.Microsecond).AddDate(1, 0, 0)

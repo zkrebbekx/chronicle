@@ -57,13 +57,13 @@ func TestConcurrentWriters(t *testing.T) {
 			name string
 			from time.Time
 		}{
-			{logA, "A", march},
-			{logB, "B", april},
+			{logA, "A", march()},
+			{logB, "B", april()},
 		} {
 			wg.Go(func() {
 				for i := range rounds {
 					_, err := w.log.Put(ctx, "employee", "contested",
-						fmt.Appendf(nil, `{"w":%q,"i":%d}`, w.name, i), w.from, july, alice)
+						fmt.Appendf(nil, `{"w":%q,"i":%d}`, w.name, i), w.from, july(), alice())
 					mu.Lock()
 					if err != nil {
 						failed = append(failed, err)
@@ -141,7 +141,7 @@ func TestConcurrentWriters(t *testing.T) {
 		// snapshot, and the second is applied after the first has committed.
 		store := newStore(t, db)
 		l := chronicle.NewLog(store)
-		first, err := l.Put(ctx, "employee", "e1", []byte("v0"), march, july, alice)
+		first, err := l.Put(ctx, "employee", "e1", []byte("v0"), march(), july(), alice())
 		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
@@ -154,14 +154,14 @@ func TestConcurrentWriters(t *testing.T) {
 			Supersede: []chronicle.RecordID{original},
 			Insert: []chronicle.Record{{
 				ID: "plan-a", Kind: "employee", EntityID: "e1",
-				Data: []byte("A"), ValidFrom: march, ValidTo: july, Actor: alice,
+				Data: []byte("A"), ValidFrom: march(), ValidTo: july(), Actor: alice(),
 			}},
 		})}
 		planB := chronicle.ApplyRequest{Plan: chronicle.StaticWrite(chronicle.Write{
 			Supersede: []chronicle.RecordID{original},
 			Insert: []chronicle.Record{{
 				ID: "plan-b", Kind: "employee", EntityID: "e1",
-				Data: []byte("B"), ValidFrom: march, ValidTo: july, Actor: bob,
+				Data: []byte("B"), ValidFrom: march(), ValidTo: july(), Actor: bob(),
 			}},
 		})}
 
@@ -218,9 +218,9 @@ func TestConcurrentWriters(t *testing.T) {
 				l := chronicle.NewLog(store)
 				for i := range each {
 					entity := fmt.Sprintf("e%d", (w*each+i)%entities)
-					from := march.AddDate(0, i%4, 0)
+					from := march().AddDate(0, i%4, 0)
 					_, err := l.Put(ctx, "employee", entity,
-						fmt.Appendf(nil, `{"w":%d,"i":%d}`, w, i), from, from.AddDate(0, 2, 0), alice)
+						fmt.Appendf(nil, `{"w":%d,"i":%d}`, w, i), from, from.AddDate(0, 2, 0), alice())
 					if err != nil {
 						errCh <- err
 						return
@@ -271,9 +271,9 @@ func TestDatabaseAssignedTransactionTime(t *testing.T) {
 			if i%2 == 1 {
 				l, who = normal, "normal"
 			}
-			from := march.AddDate(0, i, 0)
+			from := march().AddDate(0, i, 0)
 			res, err := l.Put(ctx, "employee", "e1", fmt.Appendf(nil, `{"by":%q,"i":%d}`, who, i),
-				from, from.AddDate(0, 1, 0), alice)
+				from, from.AddDate(0, 1, 0), alice())
 			if err != nil {
 				t.Fatalf("write %d failed: %v", i, err)
 			}
@@ -324,7 +324,7 @@ func TestDatabaseAssignedTransactionTime(t *testing.T) {
 		ahead := chronicle.NewLog(store, chronicle.WithClock(
 			chronicle.NewFixedClock(time.Now().AddDate(50, 0, 0).UTC())))
 
-		res, err := ahead.Put(ctx, "employee", "e1", []byte("v"), march, july, alice)
+		res, err := ahead.Put(ctx, "employee", "e1", []byte("v"), march(), july(), alice())
 		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
@@ -340,7 +340,7 @@ func TestDatabaseAssignedTransactionTime(t *testing.T) {
 				// The log's notion of "now" is the later of its clock and its
 				// last write, so a fast clock could otherwise leave a read
 				// looking past everything in the store.
-				if _, err := ahead.Get(ctx, "employee", "e1", chronicle.ValidAt(may)); err != nil {
+				if _, err := ahead.Get(ctx, "employee", "e1", chronicle.ValidAt(may())); err != nil {
 					t.Fatalf("Get failed: %v", err)
 				}
 			})

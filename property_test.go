@@ -40,31 +40,33 @@ func (r *rng) intn(n int) int {
 // small, shared grid is the point: it forces identical, adjacent, nested and
 // containing intervals to arise constantly, where bounds drawn from a wide
 // range would almost always be disjoint and exercise nothing.
-var grid = func() []time.Time {
+func grid() []time.Time {
 	out := make([]time.Time, 0, 9)
 	for k := range 9 {
-		out = append(out, t0.AddDate(0, 0, 30*k))
+		out = append(out, t0().AddDate(0, 0, 30*k))
 	}
 	return out
-}()
+}
 
 // probes are the instants at which valid-time coverage is checked: every grid
 // point, the midpoint of every gap between them, and instants far outside the
 // grid in both directions so that unbounded ends are actually probed.
-var probes = func() []time.Time {
+func probes() []time.Time {
 	out := []time.Time{
-		t0.AddDate(-50, 0, 0),
-		t0.AddDate(0, 0, -1),
+		t0().AddDate(-50, 0, 0),
+		t0().AddDate(0, 0, -1),
 	}
-	for i, g := range grid {
+	points := grid()
+	for i, g := range points {
 		out = append(out, g)
-		if i+1 < len(grid) {
-			out = append(out, g.Add(grid[i+1].Sub(g)/2))
+		if i+1 < len(points) {
+			out = append(out, g.Add(points[i+1].Sub(g)/2))
 		}
 	}
-	out = append(out, grid[len(grid)-1].AddDate(0, 0, 1), grid[len(grid)-1].AddDate(50, 0, 0))
+	last := points[len(points)-1]
+	out = append(out, last.AddDate(0, 0, 1), last.AddDate(50, 0, 0))
 	return out
-}()
+}
 
 // randomInterval draws a valid interval, deliberately including unbounded ends
 // (roughly one bound in five) and deliberately including malformed intervals,
@@ -72,10 +74,10 @@ var probes = func() []time.Time {
 func (r *rng) randomInterval() Interval {
 	var from, to time.Time
 	if r.intn(5) != 0 {
-		from = grid[r.intn(len(grid))]
+		from = grid()[r.intn(len(grid()))]
 	}
 	if r.intn(5) != 0 {
-		to = grid[r.intn(len(grid))]
+		to = grid()[r.intn(len(grid()))]
 	}
 	return Interval{From: from, To: to}
 }
@@ -89,7 +91,7 @@ func coveredProbes(t *testing.T, l *Log, entityID string) map[time.Time]bool {
 		t.Fatalf("History failed: %v", err)
 	}
 	out := map[time.Time]bool{}
-	for _, p := range probes {
+	for _, p := range probes() {
 		for i := range recs {
 			rec := &recs[i]
 			if rec.Valid().Contains(p) {
@@ -119,7 +121,7 @@ func TestPropertyInvariantsHoldOverRandomSequences(t *testing.T) {
 		t.Run(fmt.Sprintf("given a randomised write sequence from seed %#x", seed), func(t *testing.T) {
 			ctx := t.Context()
 			r := newRNG(seed)
-			clock := NewFixedClock(t0)
+			clock := NewFixedClock(t0())
 			store := NewMemStore()
 			l := NewLog(store, WithClock(clock))
 
@@ -166,7 +168,7 @@ func TestPropertyInvariantsHoldOverRandomSequences(t *testing.T) {
 					if err != nil {
 						t.Fatalf("step %d: writing %s failed: %v", step, iv, err)
 					}
-					for _, p := range probes {
+					for _, p := range probes() {
 						if iv.Contains(p) {
 							everCovered[entity][p] = true
 						}
@@ -234,7 +236,7 @@ func pickInstantIn(iv Interval) time.Time {
 	case !iv.To.IsZero():
 		return iv.To.Add(-time.Nanosecond)
 	default:
-		return t0
+		return t0()
 	}
 }
 
@@ -254,7 +256,7 @@ func FuzzPutSequence(f *testing.F) {
 			return
 		}
 		ctx := t.Context()
-		clock := NewFixedClock(t0)
+		clock := NewFixedClock(t0())
 		store := NewMemStore()
 		l := NewLog(store, WithClock(clock))
 
@@ -263,14 +265,14 @@ func FuzzPutSequence(f *testing.F) {
 			entity := fmt.Sprintf("e-%d", int(in[i])%3)
 
 			var from, to time.Time
-			if fi := int(in[i+1]); fi < len(grid)*2 {
-				if fi < len(grid) {
-					from = grid[fi]
+			if fi := int(in[i+1]); fi < len(grid())*2 {
+				if fi < len(grid()) {
+					from = grid()[fi]
 				}
 			}
-			if ti := int(in[i+2]); ti < len(grid)*2 {
-				if ti < len(grid) {
-					to = grid[ti]
+			if ti := int(in[i+2]); ti < len(grid())*2 {
+				if ti < len(grid()) {
+					to = grid()[ti]
 				}
 			}
 
@@ -282,9 +284,9 @@ func FuzzPutSequence(f *testing.F) {
 			iv := Interval{From: from, To: to}
 			var err error
 			if flags&2 != 0 {
-				_, err = l.CorrectInterval(ctx, employee, entity, []byte(`{}`), iv, alice)
+				_, err = l.CorrectInterval(ctx, employee, entity, []byte(`{}`), iv, alice())
 			} else {
-				_, err = l.PutInterval(ctx, employee, entity, []byte(`{}`), iv, alice)
+				_, err = l.PutInterval(ctx, employee, entity, []byte(`{}`), iv, alice())
 			}
 
 			if wantErr := iv.Validate() != nil; wantErr {

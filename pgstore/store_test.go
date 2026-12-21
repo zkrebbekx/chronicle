@@ -233,7 +233,7 @@ func TestMigrate(t *testing.T) {
 					Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 					Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
 						ID: "only-in-second", Kind: "employee", EntityID: "e1",
-						ValidFrom: march, Actor: alice,
+						ValidFrom: march(), Actor: alice(),
 					}}}),
 				})
 				if err != nil {
@@ -305,7 +305,7 @@ func TestMigrate(t *testing.T) {
 				_, err = store.Apply(ctx, chronicle.ApplyRequest{
 					Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 					Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
-						ID: "boot-1", Kind: "employee", EntityID: "e1", ValidFrom: march, Actor: alice,
+						ID: "boot-1", Kind: "employee", EntityID: "e1", ValidFrom: march(), Actor: alice(),
 					}}}),
 				})
 				if err != nil {
@@ -369,8 +369,8 @@ func TestApplyEdgeCases(t *testing.T) {
 			_, err := store.Apply(ctx, chronicle.ApplyRequest{
 				Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 				Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{
-					{ID: "a", Kind: "employee", EntityID: "e1", ValidFrom: march, ValidTo: july, Actor: alice},
-					{ID: "b", Kind: "employee", EntityID: "e1", ValidFrom: april, ValidTo: june, Actor: alice},
+					{ID: "a", Kind: "employee", EntityID: "e1", ValidFrom: march(), ValidTo: july(), Actor: alice()},
+					{ID: "b", Kind: "employee", EntityID: "e1", ValidFrom: april(), ValidTo: june(), Actor: alice()},
 				}}),
 			})
 			t.Run("then it is reported as a conflict", func(t *testing.T) {
@@ -398,8 +398,8 @@ func TestApplyEdgeCases(t *testing.T) {
 				Kind:      "employee",
 				EntityID:  "e" + pad(i),
 				Data:      []byte(`{"v":1}`),
-				ValidFrom: march,
-				Actor:     alice,
+				ValidFrom: march(),
+				Actor:     alice(),
 			})
 		}
 		t.Run("when it is applied", func(t *testing.T) {
@@ -423,7 +423,7 @@ func TestApplyEdgeCases(t *testing.T) {
 			tx, err := store.Apply(ctx, chronicle.ApplyRequest{
 				Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 				Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
-					ID: "nil-data", Kind: "employee", EntityID: "e1", ValidFrom: march, Actor: alice,
+					ID: "nil-data", Kind: "employee", EntityID: "e1", ValidFrom: march(), Actor: alice(),
 				}}}),
 			})
 			if err != nil {
@@ -431,7 +431,7 @@ func TestApplyEdgeCases(t *testing.T) {
 			}
 			t.Run("then it comes back nil rather than as an empty slice", func(t *testing.T) {
 				got, err := store.Get(ctx, chronicle.GetQuery{
-					Kind: "employee", EntityID: "e1", ValidAt: may, TxAt: tx,
+					Kind: "employee", EntityID: "e1", ValidAt: may(), TxAt: tx,
 				})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
@@ -453,7 +453,7 @@ func TestApplyEdgeCases(t *testing.T) {
 			tx, err := store.Apply(ctx, chronicle.ApplyRequest{
 				Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 				Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
-					ID: "meta", Kind: "employee", EntityID: "e1", ValidFrom: march, Actor: alice, Meta: meta,
+					ID: "meta", Kind: "employee", EntityID: "e1", ValidFrom: march(), Actor: alice(), Meta: meta,
 				}}}),
 			})
 			if err != nil {
@@ -461,7 +461,7 @@ func TestApplyEdgeCases(t *testing.T) {
 			}
 			t.Run("then every key survives the round trip", func(t *testing.T) {
 				got, err := store.Get(ctx, chronicle.GetQuery{
-					Kind: "employee", EntityID: "e1", ValidAt: may, TxAt: tx,
+					Kind: "employee", EntityID: "e1", ValidAt: may(), TxAt: tx,
 				})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
@@ -484,18 +484,18 @@ func TestApplyEdgeCases(t *testing.T) {
 		}{
 			{"an empty valid interval", chronicle.Record{
 				ID: "bad-empty", Kind: "employee", EntityID: "e1",
-				ValidFrom: march, ValidTo: march, Actor: alice,
+				ValidFrom: march(), ValidTo: march(), Actor: alice(),
 			}},
 			{"an inverted valid interval", chronicle.Record{
 				ID: "bad-inverted", Kind: "employee", EntityID: "e1",
-				ValidFrom: june, ValidTo: march, Actor: alice,
+				ValidFrom: june(), ValidTo: march(), Actor: alice(),
 			}},
 			{"a missing actor", chronicle.Record{
-				ID: "bad-actor", Kind: "employee", EntityID: "e1", ValidFrom: march,
+				ID: "bad-actor", Kind: "employee", EntityID: "e1", ValidFrom: march(),
 			}},
 			{"an undefined intent", chronicle.Record{
 				ID: "bad-intent", Kind: "employee", EntityID: "e1",
-				ValidFrom: march, Actor: alice, Intent: chronicle.Intent(200),
+				ValidFrom: march(), Actor: alice(), Intent: chronicle.Intent(200),
 			}},
 		}
 		for _, tc := range cases {
@@ -538,7 +538,7 @@ func TestApplyEdgeCases(t *testing.T) {
 		_, err := db.ExecContext(ctx, `INSERT INTO `+store.Table()+
 			` (id, kind, entity_id, valid_from, tx_from, actor_id) VALUES `+
 			`('future', 'employee', 'e1', $1, clock_timestamp() + interval '1 hour', 'u-alice')`,
-			march)
+			march())
 		if err != nil {
 			t.Fatalf("seeding the future record: %v", err)
 		}
@@ -549,7 +549,7 @@ func TestApplyEdgeCases(t *testing.T) {
 					Supersede: []chronicle.RecordID{"future"},
 					Insert: []chronicle.Record{{
 						ID: "replacement", Kind: "employee", EntityID: "e1",
-						ValidFrom: march, Actor: alice,
+						ValidFrom: march(), Actor: alice(),
 					}},
 				}),
 			})

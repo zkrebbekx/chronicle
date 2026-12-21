@@ -34,7 +34,7 @@ import (
 // baseClock is the transaction instant a freshly reset log starts at. Manual
 // writes that do not set the clock land here (ratcheted forward per write);
 // scenarios set their own instants.
-var baseClock = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+func baseClock() time.Time { return time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC) }
 
 var ctx = context.Background()
 
@@ -52,7 +52,7 @@ var st engine
 
 // rebuild replaces the log with a fresh, empty one. The caller holds st.mu.
 func (e *engine) rebuild() {
-	e.clock = chronicle.NewFixedClock(baseClock)
+	e.clock = chronicle.NewFixedClock(baseClock())
 	e.store = chronicle.NewMemStore()
 	e.log = chronicle.NewLog(e.store, chronicle.WithClock(e.clock))
 }
@@ -516,7 +516,7 @@ func handleReset(_ []byte) (any, error) {
 	st.mu.Lock()
 	st.rebuild()
 	st.mu.Unlock()
-	return map[string]any{"ok": true, "clock": fmtTime(baseClock)}, nil
+	return map[string]any{"ok": true, "clock": fmtTime(baseClock())}, nil
 }
 
 type scenarioIn struct {

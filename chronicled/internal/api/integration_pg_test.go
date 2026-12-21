@@ -168,12 +168,12 @@ func TestPGFieldHistoryFlagship(t *testing.T) {
 		t.Fatalf("changes = %d, want 2: %s", len(fh.Changes), body)
 	}
 	if fh.Changes[0].From.Present || string(fh.Changes[0].To.Value) != "50000" ||
-		fh.Changes[0].Intent != "assert" || fh.Changes[0].Actor.ID != writerActor.ID ||
+		fh.Changes[0].Intent != "assert" || fh.Changes[0].Actor.ID != writerActor().ID ||
 		fh.Changes[0].TxAt != put.TxAt {
 		t.Fatalf("first change = %+v, want absent -> 50000 asserted by the writer at %s", fh.Changes[0], put.TxAt)
 	}
 	if string(fh.Changes[1].From.Value) != "50000" || string(fh.Changes[1].To.Value) != "55000" ||
-		fh.Changes[1].Intent != "correction" || fh.Changes[1].Actor.ID != adminActor.ID ||
+		fh.Changes[1].Intent != "correction" || fh.Changes[1].Actor.ID != adminActor().ID ||
 		fh.Changes[1].TxAt != corr.TxAt {
 		t.Fatalf("second change = %+v, want 50000 -> 55000 corrected by the admin at %s", fh.Changes[1], corr.TxAt)
 	}
@@ -199,7 +199,7 @@ func TestPGCursorPassThrough(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := range 8 {
 		_, err := h.log.Put(ctx, "widget", fmt.Sprintf("e-%d", i%3),
-			fmt.Appendf(nil, `{"n":%d}`, i), base.AddDate(0, 0, i), time.Time{}, writerActor)
+			fmt.Appendf(nil, `{"n":%d}`, i), base.AddDate(0, 0, i), time.Time{}, writerActor())
 		if err != nil {
 			t.Fatalf("seed %d: %v", i, err)
 		}
@@ -290,7 +290,7 @@ func TestPGComplianceRoundTrip(t *testing.T) {
 	wantStatus(t, resp, body, http.StatusCreated)
 	var placed holdDTO
 	decode(t, body, &placed)
-	if placed.PlacedAt == "" || placed.PlacedBy.ID != adminActor.ID {
+	if placed.PlacedAt == "" || placed.PlacedBy.ID != adminActor().ID {
 		t.Fatalf("hold = %+v", placed)
 	}
 

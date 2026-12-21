@@ -24,16 +24,19 @@ const (
 	adminToken  = "admin-secret-token"
 )
 
-var (
-	writerActor = chronicle.Actor{ID: "svc-writer", Type: "service", Name: "Writer Service"}
-	adminActor  = chronicle.Actor{ID: "u-admin", Type: "user", Name: "Admin User"}
-)
+func writerActor() chronicle.Actor {
+	return chronicle.Actor{ID: "svc-writer", Type: "service", Name: "Writer Service"}
+}
+
+func adminActor() chronicle.Actor {
+	return chronicle.Actor{ID: "u-admin", Type: "user", Name: "Admin User"}
+}
 
 func testAuth(t *testing.T) *auth.Authenticator {
 	t.Helper()
 	a, err := auth.New([]auth.Credential{
-		{Token: writerToken, Principal: auth.Principal{Actor: writerActor, Role: auth.RoleWriter}},
-		{Token: adminToken, Principal: auth.Principal{Actor: adminActor, Role: auth.RoleAdmin}},
+		{Token: writerToken, Principal: auth.Principal{Actor: writerActor(), Role: auth.RoleWriter}},
+		{Token: adminToken, Principal: auth.Principal{Actor: adminActor(), Role: auth.RoleAdmin}},
 	})
 	if err != nil {
 		t.Fatalf("auth.New: %v", err)

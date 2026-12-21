@@ -35,8 +35,8 @@ func TestBitemporalFlagship(t *testing.T) {
 	if put.Record.Intent != "assert" {
 		t.Fatalf("intent = %q, want assert", put.Record.Intent)
 	}
-	if put.Record.Actor.ID != writerActor.ID {
-		t.Fatalf("actor = %q, want the token's actor %q", put.Record.Actor.ID, writerActor.ID)
+	if put.Record.Actor.ID != writerActor().ID {
+		t.Fatalf("actor = %q, want the token's actor %q", put.Record.Actor.ID, writerActor().ID)
 	}
 	if len(put.Superseded) != 0 {
 		t.Fatalf("first write superseded %v, want nothing", put.Superseded)
@@ -137,7 +137,7 @@ func TestHistoryFiltersAndTimeline(t *testing.T) {
 
 	// Actor filter matches the token's stamped actor; a different ID matches
 	// nothing, proving the filter really runs against the stamped identity.
-	resp, body = h.request("GET", "/v1/employee/bob/history?actorId="+writerActor.ID, writerToken, nil)
+	resp, body = h.request("GET", "/v1/employee/bob/history?actorId="+writerActor().ID, writerToken, nil)
 	wantStatus(t, resp, body, http.StatusOK)
 	var byActor recordsResponse
 	decode(t, body, &byActor)

@@ -76,6 +76,18 @@ type Config struct {
 
 const exampleTokens = `[{"token":"s3cret","role":"writer","actor":{"id":"svc-payroll","type":"service","name":"Payroll"}}]`
 
+// Error reports a configuration value that is missing or not valid. Its
+// message names the variable and gives an example of a value that works.
+type Error struct {
+	msg string
+}
+
+func (e *Error) Error() string { return e.msg }
+
+func invalidf(format string, args ...any) error {
+	return &Error{msg: fmt.Sprintf(format, args...)}
+}
+
 // Load reads configuration through getenv (os.Getenv in production, a map in
 // tests). It validates everything it can without touching the network, and
 // the first problem it finds is the error — with the variable name and an
@@ -92,7 +104,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg.DSN = getenv(EnvDSN)
 	if cfg.DSN == "" {
-		return Config{}, fmt.Errorf("%s is required: a PostgreSQL DSN such as postgres://user:pass@localhost:5432/chronicle?sslmode=disable", EnvDSN)
+		return Config{}, invalidf("%s is required: a PostgreSQL DSN such as postgres://user:pass@localhost:5432/chronicle?sslmode=disable", EnvDSN)
 	}
 
 	if v := getenv(EnvAddr); v != "" {
@@ -111,7 +123,7 @@ func Load(getenv func(string) string) (Config, error) {
 	case "on":
 		cfg.Chaining = true
 	default:
-		return Config{}, fmt.Errorf("%s must be \"on\" or \"off\", got %q", EnvChaining, v)
+		return Config{}, invalidf("%s must be \"on\" or \"off\", got %q", EnvChaining, v)
 	}
 
 	switch v := getenv(EnvMigrate); v {
@@ -120,7 +132,7 @@ func Load(getenv func(string) string) (Config, error) {
 	case "true":
 		cfg.Migrate = true
 	default:
-		return Config{}, fmt.Errorf("%s must be \"true\" or \"false\", got %q", EnvMigrate, v)
+		return Config{}, invalidf("%s must be \"true\" or \"false\", got %q", EnvMigrate, v)
 	}
 
 	switch v := getenv(EnvLogLevel); v {
@@ -133,7 +145,7 @@ func Load(getenv func(string) string) (Config, error) {
 	case "error":
 		cfg.LogLevel = slog.LevelError
 	default:
-		return Config{}, fmt.Errorf("%s must be one of debug, info, warn, error; got %q", EnvLogLevel, v)
+		return Config{}, invalidf("%s must be one of debug, info, warn, error; got %q", EnvLogLevel, v)
 	}
 
 	for _, d := range []struct {
@@ -151,10 +163,10 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		parsed, err := time.ParseDuration(v)
 		if err != nil {
-			return Config{}, fmt.Errorf("%s must be a Go duration such as \"30s\", got %q", d.env, v)
+			return Config{}, invalidf("%s must be a Go duration such as \"30s\", got %q", d.env, v)
 		}
 		if parsed <= 0 {
-			return Config{}, fmt.Errorf("%s must be positive, got %q", d.env, v)
+			return Config{}, invalidf("%s must be positive, got %q", d.env, v)
 		}
 		*d.dst = parsed
 	}
@@ -172,9 +184,9 @@ func loadTokens(getenv func(string) string) ([]Token, error) {
 	var raw []byte
 	switch {
 	case inline != "" && file != "":
-		return nil, fmt.Errorf("set exactly one of %s and %s, not both", EnvTokens, EnvTokensFile)
+		return nil, invalidf("set exactly one of %s and %s, not both", EnvTokens, EnvTokensFile)
 	case inline == "" && file == "":
-		return nil, fmt.Errorf("one of %s or %s is required: a JSON array such as %s", EnvTokens, EnvTokensFile, exampleTokens)
+		return nil, invalidf("one of %s or %s is required: a JSON array such as %s", EnvTokens, EnvTokensFile, exampleTokens)
 	case inline != "":
 		raw = []byte(inline)
 	default:
@@ -192,24 +204,24 @@ func loadTokens(getenv func(string) string) ([]Token, error) {
 		return nil, fmt.Errorf("token table is not valid JSON (%w); expected an array such as %s", err, exampleTokens)
 	}
 	if len(tokens) == 0 {
-		return nil, fmt.Errorf("token table is empty; at least one entry is required, such as %s", exampleTokens)
+		return nil, invalidf("token table is empty; at least one entry is required, such as %s", exampleTokens)
 	}
 
 	seen := make(map[string]bool, len(tokens))
 	for i, t := range tokens {
 		where := fmt.Sprintf("token table entry %d", i)
 		if t.Token == "" {
-			return nil, fmt.Errorf("%s: \"token\" is required and must not be empty", where)
+			return nil, invalidf("%s: \"token\" is required and must not be empty", where)
 		}
 		if seen[t.Token] {
-			return nil, fmt.Errorf("%s: duplicate token value; each token must map to exactly one actor", where)
+			return nil, invalidf("%s: duplicate token value; each token must map to exactly one actor", where)
 		}
 		seen[t.Token] = true
 		if t.Role != "writer" && t.Role != "admin" {
-			return nil, fmt.Errorf("%s: \"role\" must be \"writer\" or \"admin\", got %q", where, t.Role)
+			return nil, invalidf("%s: \"role\" must be \"writer\" or \"admin\", got %q", where, t.Role)
 		}
 		if t.Actor.ID == "" {
-			return nil, fmt.Errorf("%s: \"actor.id\" is required — chronicle refuses writes without an actor, and an audit log must know who this token writes as", where)
+			return nil, invalidf("%s: \"actor.id\" is required — chronicle refuses writes without an actor, and an audit log must know who this token writes as", where)
 		}
 	}
 	return tokens, nil

@@ -72,15 +72,15 @@ func asHoldStore(t T, s chronicle.Store) chronicle.HoldStore {
 // current one, and returns both transaction instants.
 func seedSupersededPair(t T, s chronicle.Store, entityID string) (tx1, tx2 time.Time) {
 	t.Helper()
-	tx1 = apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
+	tx1 = apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
 		ID: chronicle.RecordID("old-" + entityID), Kind: employee, EntityID: entityID,
-		Data: []byte("v1"), ValidFrom: feb, Actor: alice,
+		Data: []byte("v1"), ValidFrom: feb(), Actor: alice(),
 	}}})})
 	tx2 = apply(t, s, chronicle.ApplyRequest{TxAt: tx1.Add(time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
 		Supersede: []chronicle.RecordID{chronicle.RecordID("old-" + entityID)},
 		Insert: []chronicle.Record{{
 			ID: chronicle.RecordID("cur-" + entityID), Kind: employee, EntityID: entityID,
-			Data: []byte("v2"), ValidFrom: feb, Actor: alice,
+			Data: []byte("v2"), ValidFrom: feb(), Actor: alice(),
 		}},
 	})})
 	return tx1, tx2
@@ -159,22 +159,22 @@ func runDeletion(t T, newStore Factory) {
 		d := asDeleter(t, s)
 
 		const token1, token2 = "v1:aa11", "v1:bb22"
-		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{
+		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{
 			{
 				ID: "ch-1", Kind: employee, EntityID: "e1", Data: []byte("v1"),
-				ValidFrom: feb, ValidTo: mar, Actor: alice,
+				ValidFrom: feb(), ValidTo: mar(), Actor: alice(),
 				Meta: map[string]string{chronicle.MetaChain: token1, "ticket": "HR-1"},
 			},
 			{
 				ID: "ch-2", Kind: employee, EntityID: "e1", Data: []byte("v1"),
-				ValidFrom: mar, ValidTo: apr, Actor: alice,
+				ValidFrom: mar(), ValidTo: apr(), Actor: alice(),
 				Meta: map[string]string{chronicle.MetaChain: token2},
 			},
 		}})})
 		apply(t, s, chronicle.ApplyRequest{TxAt: tx1.Add(time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
 			Supersede: []chronicle.RecordID{"ch-1", "ch-2"},
 			Insert: []chronicle.Record{{
-				ID: "ch-3", Kind: employee, EntityID: "e1", Data: []byte("v2"), ValidFrom: feb, Actor: alice,
+				ID: "ch-3", Kind: employee, EntityID: "e1", Data: []byte("v2"), ValidFrom: feb(), Actor: alice(),
 			}},
 		})})
 		stored := byID(t, s, "ch-1")
@@ -248,13 +248,13 @@ func runHolds(t T, newStore Factory) {
 			ID:            "matter-1",
 			Kind:          employee,
 			EntityID:      "e1",
-			EffectiveFrom: jan,
+			EffectiveFrom: jan(),
 			Reason:        "anticipated litigation",
-			PlacedBy:      alice,
+			PlacedBy:      alice(),
 			// A caller trying to write the audit fields themselves:
-			PlacedAt:      feb,
-			ReleasedAt:    mar,
-			ReleasedBy:    bob,
+			PlacedAt:      feb(),
+			ReleasedAt:    mar(),
+			ReleasedBy:    bob(),
 			ReleaseReason: "smuggled",
 		})
 		if err != nil {
@@ -263,14 +263,14 @@ func runHolds(t T, newStore Factory) {
 
 		t.Run("when the stored hold is examined", func(t T) {
 			t.Run("then the backdated effective instant round-trips exactly", func(t T) {
-				if !placed.EffectiveFrom.Equal(jan) {
+				if !placed.EffectiveFrom.Equal(jan()) {
 					t.Fatalf("EffectiveFrom = %s; want the backdated %s — FRCP 37(e)'s trigger "+
 						"is anticipation, judged after the fact, so a hold must accept an "+
-						"operator-asserted past instant", placed.EffectiveFrom, jan)
+						"operator-asserted past instant", placed.EffectiveFrom, jan())
 				}
 			})
 			t.Run("then PlacedAt is store-assigned, never the caller's", func(t T) {
-				if placed.PlacedAt.IsZero() || placed.PlacedAt.Equal(feb) {
+				if placed.PlacedAt.IsZero() || placed.PlacedAt.Equal(feb()) {
 					t.Fatalf("PlacedAt = %s; a store that honours an incoming PlacedAt lets a "+
 						"caller backdate the control itself", placed.PlacedAt)
 				}
@@ -283,7 +283,7 @@ func runHolds(t T, newStore Factory) {
 			})
 			t.Run("then the scope, reason and actor round-trip", func(t T) {
 				if placed.Kind != employee || placed.EntityID != "e1" ||
-					placed.Reason != "anticipated litigation" || placed.PlacedBy != alice {
+					placed.Reason != "anticipated litigation" || placed.PlacedBy != alice() {
 					t.Fatalf("hold = %+v; fields did not survive the round trip", placed)
 				}
 			})
@@ -301,7 +301,7 @@ func runHolds(t T, newStore Factory) {
 
 		t.Run("when the same ID is placed again", func(t T) {
 			t.Run("then it is refused with ErrHoldExists", func(t T) {
-				if _, err := h.PlaceHold(ctx, chronicle.Hold{ID: "matter-1", PlacedBy: bob}); !errors.Is(err, chronicle.ErrHoldExists) {
+				if _, err := h.PlaceHold(ctx, chronicle.Hold{ID: "matter-1", PlacedBy: bob()}); !errors.Is(err, chronicle.ErrHoldExists) {
 					t.Fatalf("PlaceHold = %v; want ErrHoldExists — silently replacing a hold's "+
 						"scope is the edit an audit control must not permit", err)
 				}
@@ -309,12 +309,12 @@ func runHolds(t T, newStore Factory) {
 		})
 
 		t.Run("when the hold is released", func(t T) {
-			released, err := h.ReleaseHold(ctx, "matter-1", bob, "matter settled")
+			released, err := h.ReleaseHold(ctx, "matter-1", bob(), "matter settled")
 			if err != nil {
 				t.Fatalf("ReleaseHold failed: %v", err)
 			}
 			t.Run("then the release is attributed and store-timestamped", func(t T) {
-				if released.ReleasedAt.IsZero() || released.ReleasedBy.ID != bob.ID || released.ReleaseReason != "matter settled" {
+				if released.ReleasedAt.IsZero() || released.ReleasedBy.ID != bob().ID || released.ReleaseReason != "matter settled" {
 					t.Fatalf("release = (%s, %+v, %q); want bob's attributed, timestamped release",
 						released.ReleasedAt, released.ReleasedBy, released.ReleaseReason)
 				}
@@ -325,12 +325,12 @@ func runHolds(t T, newStore Factory) {
 					t.Fatalf("Holds after release = (%v, %v); want the released hold still "+
 						"listed — its lifecycle is the audit trail of the audit control", holds, err)
 				}
-				if holds[0].ReleasedAt.IsZero() || holds[0].PlacedBy.ID != alice.ID {
+				if holds[0].ReleasedAt.IsZero() || holds[0].PlacedBy.ID != alice().ID {
 					t.Fatalf("hold after release = %+v; want placement intact and release recorded", holds[0])
 				}
 			})
 			t.Run("then releasing again is refused rather than rewriting the first release", func(t T) {
-				if _, err := h.ReleaseHold(ctx, "matter-1", alice, "again"); !errors.Is(err, chronicle.ErrHoldReleased) {
+				if _, err := h.ReleaseHold(ctx, "matter-1", alice(), "again"); !errors.Is(err, chronicle.ErrHoldReleased) {
 					t.Fatalf("second release = %v; want ErrHoldReleased", err)
 				}
 			})
@@ -343,7 +343,7 @@ func runHolds(t T, newStore Factory) {
 
 		t.Run("when a hold is placed without an ID", func(t T) {
 			t.Run("then it is ErrMissingHoldID", func(t T) {
-				if _, err := h.PlaceHold(ctx, chronicle.Hold{PlacedBy: alice}); !errors.Is(err, chronicle.ErrMissingHoldID) {
+				if _, err := h.PlaceHold(ctx, chronicle.Hold{PlacedBy: alice()}); !errors.Is(err, chronicle.ErrMissingHoldID) {
 					t.Fatalf("PlaceHold = %v; want ErrMissingHoldID", err)
 				}
 			})
@@ -357,7 +357,7 @@ func runHolds(t T, newStore Factory) {
 		})
 		t.Run("when an unknown hold is released", func(t T) {
 			t.Run("then it is ErrNotFound", func(t T) {
-				if _, err := h.ReleaseHold(ctx, "no-such-hold", alice, ""); !errors.Is(err, chronicle.ErrNotFound) {
+				if _, err := h.ReleaseHold(ctx, "no-such-hold", alice(), ""); !errors.Is(err, chronicle.ErrNotFound) {
 					t.Fatalf("ReleaseHold = %v; want ErrNotFound", err)
 				}
 			})

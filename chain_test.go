@@ -74,9 +74,9 @@ func TestChainVerify(t *testing.T) {
 
 	t.Run("given an entity written under chaining", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1, t2)
-		putAt(t, l, clock, "e1", `{"v":2}`, t2, t3)
-		putAt(t, l, clock, "e1", `{"v":3}`, t1, t3)
+		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t2())
+		putAt(t, l, clock, "e1", `{"v":2}`, t2(), t3())
+		putAt(t, l, clock, "e1", `{"v":3}`, t1(), t3())
 
 		t.Run("when it is verified", func(t *testing.T) {
 			rep := verify(t, store, "e1")
@@ -111,7 +111,7 @@ func TestChainVerify(t *testing.T) {
 		t.Run("when a second chained log continues the entity", func(t *testing.T) {
 			clock.Advance(time.Second)
 			l2 := NewLog(store, WithClock(clock), WithChaining())
-			if _, err := l2.Put(ctx, employee, "e1", []byte(`{"v":4}`), t3, t4, bob); err != nil {
+			if _, err := l2.Put(ctx, employee, "e1", []byte(`{"v":4}`), t3(), t4(), bob()); err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
 			t.Run("then the chain is continuous across writers", func(t *testing.T) {
@@ -124,8 +124,8 @@ func TestChainVerify(t *testing.T) {
 
 	t.Run("given a split that produced remainders", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1, t5)
-		res := putAt(t, l, clock, "e1", `{"v":2}`, t2, t3)
+		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t5())
+		res := putAt(t, l, clock, "e1", `{"v":2}`, t2(), t3())
 
 		t.Run("when the write is examined", func(t *testing.T) {
 			t.Run("then the remainders are chained too, with fresh links", func(t *testing.T) {
@@ -157,9 +157,9 @@ func TestChainVerify(t *testing.T) {
 		l, store, _ := newChainedLog(t)
 		// No Advance between writes: the ratchet spaces these by a nanosecond,
 		// below the canonical form's microsecond resolution.
-		mustPut(t, l, "e1", `{"v":1}`, t1, t2)
-		mustPut(t, l, "e1", `{"v":2}`, t1, t2)
-		mustPut(t, l, "e1", `{"v":3}`, t1, t2)
+		mustPut(t, l, "e1", `{"v":1}`, t1(), t2())
+		mustPut(t, l, "e1", `{"v":2}`, t1(), t2())
+		mustPut(t, l, "e1", `{"v":3}`, t1(), t2())
 
 		t.Run("when it is verified", func(t *testing.T) {
 			t.Run("then the chain still adds up", func(t *testing.T) {
@@ -173,7 +173,7 @@ func TestChainVerify(t *testing.T) {
 
 	t.Run("given an entity with no chain", func(t *testing.T) {
 		l, store, clock := newTestLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1, t2)
+		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t2())
 
 		t.Run("when it is verified", func(t *testing.T) {
 			_, err := NewLog(store).Verify(ctx, employee, "e1")
@@ -194,16 +194,16 @@ func TestChainVerify(t *testing.T) {
 	})
 
 	t.Run("given history that predates the chain", func(t *testing.T) {
-		clock := NewFixedClock(t0)
+		clock := NewFixedClock(t0())
 		store := NewMemStore()
 		plain := NewLog(store, WithClock(clock))
 		clock.Advance(time.Second)
-		if _, err := plain.Put(ctx, employee, "e1", []byte(`{"v":1}`), t1, t2, alice); err != nil {
+		if _, err := plain.Put(ctx, employee, "e1", []byte(`{"v":1}`), t1(), t2(), alice()); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 		chained := NewLog(store, WithClock(clock), WithChaining())
 		clock.Advance(time.Second)
-		if _, err := chained.Put(ctx, employee, "e1", []byte(`{"v":2}`), t2, t3, alice); err != nil {
+		if _, err := chained.Put(ctx, employee, "e1", []byte(`{"v":2}`), t2(), t3(), alice()); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 
@@ -221,7 +221,7 @@ func TestChainVerify(t *testing.T) {
 
 		t.Run("when an unchained write lands after the chain began", func(t *testing.T) {
 			clock.Advance(time.Second)
-			if _, err := plain.Put(ctx, employee, "e1", []byte(`{"v":3}`), t3, t4, bob); err != nil {
+			if _, err := plain.Put(ctx, employee, "e1", []byte(`{"v":3}`), t3(), t4(), bob()); err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
 			rep := verify(t, store, "e1")
@@ -238,7 +238,7 @@ func TestChainVerify(t *testing.T) {
 
 	t.Run("given a store whose tombstones are unreadable", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1, t2)
+		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t2())
 		t.Run("when it is verified", func(t *testing.T) {
 			t.Run("then the failure surfaces rather than verifying a partial chain", func(t *testing.T) {
 				if _, err := NewLog(&failTombstones{store}).Verify(ctx, employee, "e1"); err == nil {
@@ -271,9 +271,9 @@ func TestChainTamperDetection(t *testing.T) {
 	seed := func(t *testing.T) (*MemStore, []Record) {
 		t.Helper()
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1, t4)
-		putAt(t, l, clock, "e1", `{"v":2}`, t2, t3)
-		putAt(t, l, clock, "e1", `{"v":3}`, t3, t5)
+		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t4())
+		putAt(t, l, clock, "e1", `{"v":2}`, t2(), t3())
+		putAt(t, l, clock, "e1", `{"v":3}`, t3(), t5())
 		recs, err := l.History(t.Context(), employee, "e1")
 		if err != nil {
 			t.Fatalf("History failed: %v", err)
@@ -452,10 +452,10 @@ func TestChainSurvivesRetention(t *testing.T) {
 
 	t.Run("given a chained entity whose middle history was retention-deleted", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1, t2)
-		putAt(t, l, clock, "e1", `{"v":2}`, t2, t3)
-		putAt(t, l, clock, "e1", `{"v":3}`, t1, t3) // supersedes both
-		putAt(t, l, clock, "e1", `{"v":4}`, t2, t4) // splits v3
+		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t2())
+		putAt(t, l, clock, "e1", `{"v":2}`, t2(), t3())
+		putAt(t, l, clock, "e1", `{"v":3}`, t1(), t3()) // supersedes both
+		putAt(t, l, clock, "e1", `{"v":4}`, t2(), t4()) // splits v3
 
 		// Destroy every superseded record, as a retention sweep would.
 		recs, err := l.History(ctx, employee, "e1")

@@ -23,7 +23,7 @@ func TestCursorPassThrough(t *testing.T) {
 		entity := fmt.Sprintf("e-%d", i%3)
 		data := fmt.Sprintf(`{"n":%d}`, i)
 		_, err := h.log.Put(ctx, "widget", entity, []byte(data),
-			base.AddDate(0, 0, i), time.Time{}, writerActor)
+			base.AddDate(0, 0, i), time.Time{}, writerActor())
 		if err != nil {
 			t.Fatalf("seed put %d: %v", i, err)
 		}
@@ -123,7 +123,7 @@ func TestQueryFilters(t *testing.T) {
 		page.Records[0].ID != corr.Record.ID {
 		t.Fatalf("intent=correction: %+v, want just the correction", page.Records)
 	}
-	if page := get("actorId=" + adminActor.ID); len(page.Records) != 1 {
+	if page := get("actorId=" + adminActor().ID); len(page.Records) != 1 {
 		t.Fatalf("actorId admin: %d records, want 1", len(page.Records))
 	}
 	// Valid-interval range: only the invoice lives in February.

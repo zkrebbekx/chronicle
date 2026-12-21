@@ -29,32 +29,18 @@ import (
 // onListen, when non-nil, is called with the bound address once the listener
 // is up; tests use it to find the ephemeral port.
 func Run(ctx context.Context, cfg config.Config, logger *slog.Logger, onListen func(net.Addr)) error {
-	creds := make([]auth.Credential, 0, len(cfg.Tokens))
-	for _, t := range cfg.Tokens {
-		creds = append(creds, auth.Credential{
-			Token: t.Token,
-			Principal: auth.Principal{
-				Actor: chronicle.Actor{ID: t.Actor.ID, Type: t.Actor.Type, Name: t.Actor.Name},
-				Role:  auth.Role(t.Role),
-			},
-		})
-	}
-	authn, err := auth.New(creds)
+	authn, err := auth.New(credentials(cfg.Tokens))
 	if err != nil {
 		return err
 	}
 
-	db, err := sql.Open("pgx", cfg.DSN)
+	db, err := openDB(ctx, cfg.DSN)
 	if err != nil {
-		return fmt.Errorf("open database (check %s): %w", config.EnvDSN, err)
+		return err
 	}
+	// The deferred Close runs after the drain — connections close only once
+	// every in-flight request has finished with them.
 	defer func() { _ = db.Close() }()
-	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	err = db.PingContext(pingCtx)
-	if err != nil {
-		return fmt.Errorf("database unreachable — is Postgres up and %s correct? %w", config.EnvDSN, err)
-	}
 
 	store, err := pgstore.New(db)
 	if err != nil {
@@ -114,7 +100,46 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger, onListen f
 		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
-	ln, err := net.Listen("tcp", cfg.Addr)
+	return serve(ctx, cfg, logger, srv, onListen)
+}
+
+// credentials turns the configured token table into the authenticator's
+// credential table.
+func credentials(tokens []config.Token) []auth.Credential {
+	creds := make([]auth.Credential, 0, len(tokens))
+	for _, t := range tokens {
+		creds = append(creds, auth.Credential{
+			Token: t.Token,
+			Principal: auth.Principal{
+				Actor: chronicle.Actor{ID: t.Actor.ID, Type: t.Actor.Type, Name: t.Actor.Name},
+				Role:  auth.Role(t.Role),
+			},
+		})
+	}
+	return creds
+}
+
+// openDB opens the database and checks, within ten seconds, that it answers.
+func openDB(ctx context.Context, dsn string) (*sql.DB, error) {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open database (check %s): %w", config.EnvDSN, err)
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err = db.PingContext(pingCtx)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("database unreachable — is Postgres up and %s correct? %w", config.EnvDSN, err)
+	}
+	return db, nil
+}
+
+// serve listens on cfg.Addr and serves until ctx is cancelled, then drains
+// in-flight requests for up to cfg.ShutdownTimeout.
+func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, srv *http.Server, onListen func(net.Addr)) error {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s (check %s): %w", cfg.Addr, config.EnvAddr, err)
 	}
@@ -131,20 +156,21 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger, onListen f
 	go func() { errCh <- srv.Serve(ln) }()
 
 	select {
-	case err := <-errCh:
-		return fmt.Errorf("serve: %w", err)
+	case serveErr := <-errCh:
+		return fmt.Errorf("serve: %w", serveErr)
 	case <-ctx.Done():
 	}
 
+	// The drain must outlive ctx, which is already cancelled: it keeps ctx's
+	// values but not its cancellation.
 	logger.Info("shutting down", "drain_timeout", cfg.ShutdownTimeout.String())
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	drainCtx, cancelDrain := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 	defer cancelDrain()
-	if err := srv.Shutdown(drainCtx); err != nil {
+	err = srv.Shutdown(drainCtx)
+	if err != nil {
 		_ = srv.Close()
 		return fmt.Errorf("drain: %w", err)
 	}
-	// The deferred db.Close runs after this return — connections close only
-	// once every in-flight request has finished with them.
 	logger.Info("stopped")
 	return nil
 }

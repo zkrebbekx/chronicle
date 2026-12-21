@@ -21,8 +21,8 @@ func TestHoldLifecycle(t *testing.T) {
 	wantStatus(t, resp, body, http.StatusCreated)
 	var placed holdDTO
 	decode(t, body, &placed)
-	if placed.PlacedBy.ID != adminActor.ID {
-		t.Fatalf("placedBy = %q, want the admin token's actor %q", placed.PlacedBy.ID, adminActor.ID)
+	if placed.PlacedBy.ID != adminActor().ID {
+		t.Fatalf("placedBy = %q, want the admin token's actor %q", placed.PlacedBy.ID, adminActor().ID)
 	}
 	if placed.PlacedAt == "" {
 		t.Fatal("placedAt not stamped by the store")
@@ -62,7 +62,7 @@ func TestHoldLifecycle(t *testing.T) {
 	wantStatus(t, resp, body, http.StatusOK)
 	var released holdDTO
 	decode(t, body, &released)
-	if released.ReleasedBy == nil || released.ReleasedBy.ID != adminActor.ID {
+	if released.ReleasedBy == nil || released.ReleasedBy.ID != adminActor().ID {
 		t.Fatalf("releasedBy = %+v, want the admin actor", released.ReleasedBy)
 	}
 	if released.ReleasedAt == "" || released.ReleaseReason != "matter settled" {

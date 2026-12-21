@@ -16,13 +16,15 @@ import (
 	"github.com/zkrebbekx/chronicle"
 )
 
-var (
-	jan   = date(2026, 1, 1)
-	march = date(2026, 3, 1)
-	april = date(2026, 4, 1)
-	june  = date(2026, 6, 1)
-	sept  = date(2026, 9, 1)
-)
+func jan() time.Time { return date(2026, 1, 1) }
+
+func march() time.Time { return date(2026, 3, 1) }
+
+func april() time.Time { return date(2026, 4, 1) }
+
+func june() time.Time { return date(2026, 6, 1) }
+
+func sept() time.Time { return date(2026, 9, 1) }
 
 func date(y int, m time.Month, d int) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
@@ -40,7 +42,7 @@ func run() error {
 
 	// A fixed clock makes the transaction axis legible in the output. In
 	// production you would leave the default, which is time.Now().UTC().
-	clock := chronicle.NewFixedClock(jan)
+	clock := chronicle.NewFixedClock(jan())
 	store := chronicle.NewMemStore()
 	lg := chronicle.NewLog(store,
 		chronicle.WithClock(clock),
@@ -55,7 +57,7 @@ func run() error {
 	// -----------------------------------------------------------------
 	hired, err := lg.Put(ctx, "employee", "alice",
 		[]byte(`{"salary":50000,"title":"Engineer","address":{"city":"Leeds"}}`),
-		jan, time.Time{}, hr,
+		jan(), time.Time{}, hr,
 		chronicle.WithReason("initial hire"),
 		chronicle.WithMetaValue("source", "workday"),
 	)
@@ -69,10 +71,10 @@ func run() error {
 	// 2. A raise, effective June, entered in April. The valid interval
 	//    starts in the future relative to the transaction instant.
 	// -----------------------------------------------------------------
-	clock.Set(april)
+	clock.Set(april())
 	raise, err := lg.Put(ctx, "employee", "alice",
 		[]byte(`{"salary":65000,"title":"Senior Engineer","address":{"city":"Leeds"}}`),
-		june, time.Time{}, hr,
+		june(), time.Time{}, hr,
 		chronicle.WithReason("promotion"),
 	)
 	if err != nil {
@@ -85,10 +87,10 @@ func run() error {
 	// -----------------------------------------------------------------
 	// 3. A retroactive correction: the January figure was always wrong.
 	// -----------------------------------------------------------------
-	clock.Set(sept)
+	clock.Set(sept())
 	corrected, err := lg.Correct(ctx, "employee", "alice",
 		[]byte(`{"salary":55000,"title":"Engineer","address":{"city":"York"}}`),
-		jan, june, audit,
+		jan(), june(), audit,
 		chronicle.WithReason("payroll audit: starting salary was misrecorded"),
 	)
 	if err != nil {
@@ -102,11 +104,11 @@ func run() error {
 	//    different beliefs, both correctly retrievable.
 	// -----------------------------------------------------------------
 	section("4. What did we believe, and when?")
-	err = believed(ctx, lg, march, hired.TxAt, "in January")
+	err = believed(ctx, lg, march(), hired.TxAt, "in January")
 	if err != nil {
 		return err
 	}
-	err = believed(ctx, lg, march, corrected.TxAt, "in September")
+	err = believed(ctx, lg, march(), corrected.TxAt, "in September")
 	if err != nil {
 		return err
 	}
@@ -116,8 +118,8 @@ func run() error {
 	// -----------------------------------------------------------------
 	section("5. What the correction changed")
 	delta, err := lg.Diff(ctx, "employee", "alice",
-		chronicle.As{ValidAt: march, TxAt: hired.TxAt},
-		chronicle.As{ValidAt: march, TxAt: corrected.TxAt},
+		chronicle.As{ValidAt: march(), TxAt: hired.TxAt},
+		chronicle.As{ValidAt: march(), TxAt: corrected.TxAt},
 	)
 	if err != nil {
 		return err
@@ -150,7 +152,7 @@ func run() error {
 	section("7. Paginated query, corrections only")
 	for i := range 6 {
 		id := fmt.Sprintf("bob-%d", i)
-		_, err = lg.Correct(ctx, "employee", id, []byte(`{"salary":40000}`), jan, time.Time{}, audit)
+		_, err = lg.Correct(ctx, "employee", id, []byte(`{"salary":40000}`), jan(), time.Time{}, audit)
 		if err != nil {
 			return err
 		}
@@ -180,16 +182,16 @@ func run() error {
 	// 8. What the API refuses to do.
 	// -----------------------------------------------------------------
 	section("8. Guardrails")
-	_, err = lg.Put(ctx, "employee", "carol", []byte(`{}`), jan, june, chronicle.Actor{})
+	_, err = lg.Put(ctx, "employee", "carol", []byte(`{}`), jan(), june(), chronicle.Actor{})
 	fmt.Printf("   write with no actor        -> ErrMissingActor: %v\n", errors.Is(err, chronicle.ErrMissingActor))
 
-	_, err = lg.Put(ctx, "employee", "carol", []byte(`{}`), june, jan, hr)
+	_, err = lg.Put(ctx, "employee", "carol", []byte(`{}`), june(), jan(), hr)
 	fmt.Printf("   inverted valid interval    -> ErrInvalidInterval: %v\n", errors.Is(err, chronicle.ErrInvalidInterval))
 
-	_, err = lg.Put(ctx, "employee", "carol", []byte(`{}`), jan, jan, hr)
+	_, err = lg.Put(ctx, "employee", "carol", []byte(`{}`), jan(), jan(), hr)
 	fmt.Printf("   empty valid interval       -> ErrInvalidInterval: %v\n", errors.Is(err, chronicle.ErrInvalidInterval))
 
-	_, err = lg.Put(ctx, "porcupine", "carol", []byte(`{}`), jan, june, hr)
+	_, err = lg.Put(ctx, "porcupine", "carol", []byte(`{}`), jan(), june(), hr)
 	fmt.Printf("   kind outside the allowlist -> ErrUnknownKind: %v\n", errors.Is(err, chronicle.ErrUnknownKind))
 
 	_, _, err = lg.Query(ctx, chronicle.Query{Kind: "employee", After: chronicle.Cursor("nonsense!!")})

@@ -104,25 +104,27 @@ type Factory func(t T) chronicle.Store
 // Suite time constants. Whole seconds, well apart, and in the past relative to
 // any plausible test run, so that a store assigning transaction time from the
 // wall clock does not collide with the valid-time axis.
-var (
-	jan = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	feb = time.Date(2020, 2, 1, 0, 0, 0, 0, time.UTC)
-	mar = time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC)
-	apr = time.Date(2020, 4, 1, 0, 0, 0, 0, time.UTC)
-	may = time.Date(2020, 5, 1, 0, 0, 0, 0, time.UTC)
-	jun = time.Date(2020, 6, 1, 0, 0, 0, 0, time.UTC)
-)
+func jan() time.Time { return time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+func feb() time.Time { return time.Date(2020, 2, 1, 0, 0, 0, 0, time.UTC) }
+
+func mar() time.Time { return time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC) }
+
+func apr() time.Time { return time.Date(2020, 4, 1, 0, 0, 0, 0, time.UTC) }
+
+func may() time.Time { return time.Date(2020, 5, 1, 0, 0, 0, 0, time.UTC) }
+
+func jun() time.Time { return time.Date(2020, 6, 1, 0, 0, 0, 0, time.UTC) }
 
 // offGrid is deliberately not on a day, hour or minute boundary. Every other
 // constant here is midnight on the first of a month, which means a store that
 // rounds valid time to the day — or to the hour, or the minute — would agree
 // with all of them by coincidence. This is the one that disagrees.
-var offGrid = time.Date(2020, 3, 15, 12, 34, 56, 0, time.UTC)
+func offGrid() time.Time { return time.Date(2020, 3, 15, 12, 34, 56, 0, time.UTC) }
 
-var (
-	alice = chronicle.Actor{ID: "u-alice", Type: "user", Name: "Alice"}
-	bob   = chronicle.Actor{ID: "u-bob", Type: "service", Name: "Bob"}
-)
+func alice() chronicle.Actor { return chronicle.Actor{ID: "u-alice", Type: "user", Name: "Alice"} }
+
+func bob() chronicle.Actor { return chronicle.Actor{ID: "u-bob", Type: "service", Name: "Bob"} }
 
 const (
 	employee = "employee"
@@ -178,7 +180,7 @@ func runStore(t T, newStore Factory) {
 		s := newStore(t)
 
 		t.Run("when a record is looked up", func(t T) {
-			_, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: feb, TxAt: feb})
+			_, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: feb(), TxAt: feb()})
 			t.Run("then the lookup reports not found", func(t T) {
 				if !errors.Is(err, chronicle.ErrNotFound) {
 					t.Fatalf("Get = %v; want ErrNotFound", err)
@@ -209,7 +211,7 @@ func runStore(t T, newStore Factory) {
 
 		t.Run("when an empty write is applied", func(t T) {
 			t.Run("then it succeeds and changes nothing", func(t T) {
-				if _, err := s.Apply(ctx, chronicle.ApplyRequest{TxAt: feb, Plan: chronicle.StaticWrite(chronicle.Write{})}); err != nil {
+				if _, err := s.Apply(ctx, chronicle.ApplyRequest{TxAt: feb(), Plan: chronicle.StaticWrite(chronicle.Write{})}); err != nil {
 					t.Fatalf("Apply of an empty write = %v; want nil", err)
 				}
 				recs, _, err := s.Query(ctx, chronicle.Query{})
@@ -231,18 +233,18 @@ func runStore(t T, newStore Factory) {
 			Kind:      employee,
 			EntityID:  "e1",
 			Data:      []byte(`{"salary":50000}`),
-			ValidFrom: feb,
-			ValidTo:   apr,
-			Actor:     alice,
+			ValidFrom: feb(),
+			ValidTo:   apr(),
+			Actor:     alice(),
 			Reason:    "annual review",
 			Intent:    chronicle.IntentCorrection,
 			Meta:      map[string]string{"ticket": "HR-1", "source": "workday"},
 		}
-		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{want}})})
+		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{want}})})
 		want.TxFrom = tx
 
 		t.Run("when it is read back", func(t T) {
-			got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar, TxAt: tx})
+			got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar(), TxAt: tx})
 			t.Run("then every field survived the round trip", func(t T) {
 				assertRecordEqual(t, *got, want)
 			})
@@ -255,18 +257,18 @@ func runStore(t T, newStore Factory) {
 
 		t.Run("when it is looked up outside its valid interval", func(t T) {
 			t.Run("then the lower bound is inclusive", func(t T) {
-				if _, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: feb, TxAt: tx}); err != nil {
+				if _, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: feb(), TxAt: tx}); err != nil {
 					t.Fatalf("Get at ValidFrom = %v; want the record, the lower bound is inclusive", err)
 				}
 			})
 			t.Run("then the upper bound is exclusive", func(t T) {
-				_, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: apr, TxAt: tx})
+				_, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: apr(), TxAt: tx})
 				if !errors.Is(err, chronicle.ErrNotFound) {
 					t.Fatalf("Get at ValidTo = %v; want ErrNotFound, the upper bound is exclusive", err)
 				}
 			})
 			t.Run("then an instant before it is not covered", func(t T) {
-				_, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: jan, TxAt: tx})
+				_, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: jan(), TxAt: tx})
 				if !errors.Is(err, chronicle.ErrNotFound) {
 					t.Fatalf("Get before ValidFrom = %v; want ErrNotFound", err)
 				}
@@ -276,7 +278,7 @@ func runStore(t T, newStore Factory) {
 		t.Run("when it is looked up before it was known", func(t T) {
 			t.Run("then the transaction axis hides it", func(t T) {
 				_, err := s.Get(ctx, chronicle.GetQuery{
-					Kind: employee, EntityID: "e1", ValidAt: mar, TxAt: tx.Add(-time.Second),
+					Kind: employee, EntityID: "e1", ValidAt: mar(), TxAt: tx.Add(-time.Second),
 				})
 				if !errors.Is(err, chronicle.ErrNotFound) {
 					t.Fatalf("Get before TxFrom = %v; want ErrNotFound", err)
@@ -286,13 +288,13 @@ func runStore(t T, newStore Factory) {
 
 		t.Run("when a different entity or kind is looked up at the same point", func(t T) {
 			t.Run("then entity IDs do not leak between entities", func(t T) {
-				_, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e2", ValidAt: mar, TxAt: tx})
+				_, err := s.Get(ctx, chronicle.GetQuery{Kind: employee, EntityID: "e2", ValidAt: mar(), TxAt: tx})
 				if !errors.Is(err, chronicle.ErrNotFound) {
 					t.Fatalf("Get of another entity = %v; want ErrNotFound", err)
 				}
 			})
 			t.Run("then entity IDs do not leak between kinds", func(t T) {
-				_, err := s.Get(ctx, chronicle.GetQuery{Kind: invoice, EntityID: "e1", ValidAt: mar, TxAt: tx})
+				_, err := s.Get(ctx, chronicle.GetQuery{Kind: invoice, EntityID: "e1", ValidAt: mar(), TxAt: tx})
 				if !errors.Is(err, chronicle.ErrNotFound) {
 					t.Fatalf("Get under another kind = %v; want ErrNotFound", err)
 				}
@@ -300,13 +302,13 @@ func runStore(t T, newStore Factory) {
 		})
 
 		t.Run("when the caller mutates what it read", func(t T) {
-			got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar, TxAt: tx})
+			got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar(), TxAt: tx})
 			got.Data[0] = 'X'
 			if got.Meta != nil {
 				got.Meta["ticket"] = "tampered"
 			}
 			t.Run("then the store is unaffected", func(t T) {
-				again := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar, TxAt: tx})
+				again := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar(), TxAt: tx})
 				if string(again.Data) != `{"salary":50000}` || again.Meta["ticket"] != "HR-1" {
 					t.Fatal("a record handed to a caller shares mutable state with the store")
 				}
@@ -317,10 +319,10 @@ func runStore(t T, newStore Factory) {
 	t.Run("given a record whose valid bounds are not on a day boundary", func(t T) {
 		ctx := t.Context()
 		s := newStore(t)
-		from, to := offGrid, offGrid.Add(61*time.Second)
-		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
+		from, to := offGrid(), offGrid().Add(61*time.Second)
+		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
 			ID: "r-sec", Kind: employee, EntityID: "e1", Data: []byte("v"),
-			ValidFrom: from, ValidTo: to, Actor: alice,
+			ValidFrom: from, ValidTo: to, Actor: alice(),
 		}}})})
 
 		t.Run("when it is read back", func(t T) {
@@ -357,10 +359,10 @@ func runStore(t T, newStore Factory) {
 		// A caller who could choose this could make the log appear to have
 		// known something before it did, which is the one thing the
 		// transaction axis exists to rule out.
-		claimed := jan.AddDate(-10, 0, 0)
-		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
+		claimed := jan().AddDate(-10, 0, 0)
+		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
 			ID: "r-claim", Kind: employee, EntityID: "e1", Data: []byte("v"),
-			ValidFrom: feb, Actor: alice, TxFrom: claimed,
+			ValidFrom: feb(), Actor: alice(), TxFrom: claimed,
 		}}})})
 
 		t.Run("when it is read back", func(t T) {
@@ -373,7 +375,7 @@ func runStore(t T, newStore Factory) {
 			})
 			t.Run("then it is invisible at the instant the caller claimed", func(t T) {
 				_, err := s.Get(ctx, chronicle.GetQuery{
-					Kind: employee, EntityID: "e1", ValidAt: mar, TxAt: claimed,
+					Kind: employee, EntityID: "e1", ValidAt: mar(), TxAt: claimed,
 				})
 				if !errors.Is(err, chronicle.ErrNotFound) {
 					t.Fatalf("Get at the claimed TxFrom = %v; want ErrNotFound", err)
@@ -384,19 +386,19 @@ func runStore(t T, newStore Factory) {
 
 	t.Run("given a record with unbounded valid ends", func(t T) {
 		s := newStore(t)
-		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
-			ID: "r-open", Kind: employee, EntityID: "e1", Data: []byte("v"), Actor: alice,
+		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
+			ID: "r-open", Kind: employee, EntityID: "e1", Data: []byte("v"), Actor: alice(),
 		}}})})
 
 		t.Run("when it is read back", func(t T) {
-			got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar, TxAt: tx})
+			got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar(), TxAt: tx})
 			t.Run("then unbounded ends round-trip as the zero time", func(t T) {
 				if !got.ValidFrom.IsZero() || !got.ValidTo.IsZero() {
 					t.Fatalf("valid interval = %s; want unbounded at both ends as zero times", got.Valid())
 				}
 			})
 			t.Run("then it covers every instant on the valid axis", func(t T) {
-				for _, at := range []time.Time{jan.AddDate(-100, 0, 0), mar, jun.AddDate(100, 0, 0)} {
+				for _, at := range []time.Time{jan().AddDate(-100, 0, 0), mar(), jun().AddDate(100, 0, 0)} {
 					_, err := s.Get(t.Context(), chronicle.GetQuery{
 						Kind: employee, EntityID: "e1", ValidAt: at, TxAt: tx,
 					})
@@ -417,14 +419,14 @@ func runStore(t T, newStore Factory) {
 		s := newStore(t)
 		first := chronicle.Record{
 			ID: "r1", Kind: employee, EntityID: "e1", Data: []byte("v1"),
-			ValidFrom: feb, ValidTo: apr, Actor: alice,
+			ValidFrom: feb(), ValidTo: apr(), Actor: alice(),
 		}
-		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{first}})})
+		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{first}})})
 		tx2 := apply(t, s, chronicle.ApplyRequest{TxAt: tx1.Add(time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
 			Supersede: []chronicle.RecordID{"r1"},
 			Insert: []chronicle.Record{{
 				ID: "r2", Kind: employee, EntityID: "e1", Data: []byte("v2"),
-				ValidFrom: feb, ValidTo: apr, Actor: bob, Intent: chronicle.IntentCorrection,
+				ValidFrom: feb(), ValidTo: apr(), Actor: bob(), Intent: chronicle.IntentCorrection,
 			}},
 		})})
 
@@ -437,13 +439,13 @@ func runStore(t T, newStore Factory) {
 				}
 			})
 			t.Run("then the old belief is still readable at the old instant", func(t T) {
-				got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar, TxAt: tx1})
+				got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar(), TxAt: tx1})
 				if string(got.Data) != "v1" {
 					t.Fatalf("data at the first instant = %s; want v1 — nothing is ever destroyed", got.Data)
 				}
 			})
 			t.Run("then the new belief is what the latest instant shows", func(t T) {
-				got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar, TxAt: tx2})
+				got := mustGet(t, s, chronicle.GetQuery{Kind: employee, EntityID: "e1", ValidAt: mar(), TxAt: tx2})
 				if string(got.Data) != "v2" {
 					t.Fatalf("data at the second instant = %s; want v2", got.Data)
 				}
@@ -472,8 +474,8 @@ func runStore(t T, newStore Factory) {
 
 	t.Run("given a supersession with nothing to insert", func(t T) {
 		s := newStore(t)
-		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
-			ID: "r1", Kind: employee, EntityID: "e1", Data: []byte("v"), ValidFrom: feb, Actor: alice,
+		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
+			ID: "r1", Kind: employee, EntityID: "e1", Data: []byte("v"), ValidFrom: feb(), Actor: alice(),
 		}}})})
 		closed := apply(t, s, chronicle.ApplyRequest{TxAt: tx1.Add(time.Second), Plan: chronicle.StaticWrite(chronicle.Write{Supersede: []chronicle.RecordID{"r1"}})})
 
@@ -506,13 +508,13 @@ func runStore(t T, newStore Factory) {
 
 	t.Run("given a split planned against a record someone else already closed", func(t T) {
 		s := newStore(t)
-		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
-			ID: "r1", Kind: employee, EntityID: "e1", Data: []byte("v1"), ValidFrom: feb, ValidTo: apr, Actor: alice,
+		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
+			ID: "r1", Kind: employee, EntityID: "e1", Data: []byte("v1"), ValidFrom: feb(), ValidTo: apr(), Actor: alice(),
 		}}})})
 		apply(t, s, chronicle.ApplyRequest{TxAt: tx1.Add(time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
 			Supersede: []chronicle.RecordID{"r1"},
 			Insert: []chronicle.Record{{
-				ID: "r2", Kind: employee, EntityID: "e1", Data: []byte("v2"), ValidFrom: feb, ValidTo: apr, Actor: bob,
+				ID: "r2", Kind: employee, EntityID: "e1", Data: []byte("v2"), ValidFrom: feb(), ValidTo: apr(), Actor: bob(),
 			}},
 		})})
 
@@ -520,7 +522,7 @@ func runStore(t T, newStore Factory) {
 			_, err := s.Apply(t.Context(), chronicle.ApplyRequest{TxAt: tx1.Add(2 * time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
 				Supersede: []chronicle.RecordID{"r1"},
 				Insert: []chronicle.Record{{
-					ID: "r3", Kind: employee, EntityID: "e1", Data: []byte("v3"), ValidFrom: feb, ValidTo: apr, Actor: alice,
+					ID: "r3", Kind: employee, EntityID: "e1", Data: []byte("v3"), ValidFrom: feb(), ValidTo: apr(), Actor: alice(),
 				}},
 			})})
 			t.Run("then the store reports a conflict", func(t T) {
@@ -543,9 +545,9 @@ func runStore(t T, newStore Factory) {
 	t.Run("given a record inserted twice under one ID", func(t T) {
 		s := newStore(t)
 		rec := chronicle.Record{
-			ID: "r1", Kind: employee, EntityID: "e1", Data: []byte("original"), ValidFrom: feb, Actor: alice,
+			ID: "r1", Kind: employee, EntityID: "e1", Data: []byte("original"), ValidFrom: feb(), Actor: alice(),
 		}
-		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{rec}})})
+		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{rec}})})
 
 		t.Run("when the second insertion arrives", func(t T) {
 			dup := rec
@@ -588,10 +590,10 @@ func seedFilterFixture(t T, newStore Factory) filterFixture {
 	s := newStore(t)
 
 	// Generation one: three records, one per entity.
-	tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{
-		{ID: "a", Kind: employee, EntityID: "e1", Data: []byte("a"), ValidFrom: feb, ValidTo: apr, Actor: alice, Intent: chronicle.IntentAssert},
-		{ID: "b", Kind: employee, EntityID: "e2", Data: []byte("b"), ValidFrom: mar, ValidTo: may, Actor: bob, Intent: chronicle.IntentCorrection},
-		{ID: "c", Kind: invoice, EntityID: "i1", Data: []byte("c"), ValidFrom: apr, Actor: alice, Intent: chronicle.IntentRemainder},
+	tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{
+		{ID: "a", Kind: employee, EntityID: "e1", Data: []byte("a"), ValidFrom: feb(), ValidTo: apr(), Actor: alice(), Intent: chronicle.IntentAssert},
+		{ID: "b", Kind: employee, EntityID: "e2", Data: []byte("b"), ValidFrom: mar(), ValidTo: may(), Actor: bob(), Intent: chronicle.IntentCorrection},
+		{ID: "c", Kind: invoice, EntityID: "i1", Data: []byte("c"), ValidFrom: apr(), Actor: alice(), Intent: chronicle.IntentRemainder},
 	}})})
 
 	// Generation two closes the invoice and replaces it, so the fixture has a
@@ -599,7 +601,7 @@ func seedFilterFixture(t T, newStore Factory) filterFixture {
 	tx2 := apply(t, s, chronicle.ApplyRequest{TxAt: tx1.Add(time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
 		Supersede: []chronicle.RecordID{"c"},
 		Insert: []chronicle.Record{
-			{ID: "d", Kind: invoice, EntityID: "i1", Data: []byte("d"), ValidFrom: apr, Actor: bob, Intent: chronicle.IntentAssert},
+			{ID: "d", Kind: invoice, EntityID: "i1", Data: []byte("d"), ValidFrom: apr(), Actor: bob(), Intent: chronicle.IntentAssert},
 		},
 	})})
 	return filterFixture{store: s, tx1: tx1, tx2: tx2}
@@ -618,17 +620,17 @@ func runQueryFilters(t T, newStore Factory) {
 			{"unfiltered", chronicle.Query{}, []chronicle.RecordID{"a", "b", "c", "d"}},
 			{"by kind", chronicle.Query{Kind: employee}, []chronicle.RecordID{"a", "b"}},
 			{"by kind and entity", chronicle.Query{Kind: employee, EntityID: "e2"}, []chronicle.RecordID{"b"}},
-			{"by actor", chronicle.Query{ActorID: alice.ID}, []chronicle.RecordID{"a", "c"}},
-			{"by actor and kind together", chronicle.Query{ActorID: bob.ID, Kind: invoice}, []chronicle.RecordID{"d"}},
+			{"by actor", chronicle.Query{ActorID: alice().ID}, []chronicle.RecordID{"a", "c"}},
+			{"by actor and kind together", chronicle.Query{ActorID: bob().ID, Kind: invoice}, []chronicle.RecordID{"d"}},
 			{"by intent assert", chronicle.Query{Intent: chronicle.IntentAssert, HasIntent: true}, []chronicle.RecordID{"a", "d"}},
 			{"by intent correction", chronicle.Query{Intent: chronicle.IntentCorrection, HasIntent: true}, []chronicle.RecordID{"b"}},
 			{"by intent remainder", chronicle.Query{Intent: chronicle.IntentRemainder, HasIntent: true}, []chronicle.RecordID{"c"}},
 			{"current only", chronicle.Query{CurrentOnly: true}, []chronicle.RecordID{"a", "b", "d"}},
-			{"by valid instant", chronicle.Query{ValidAt: mar}, []chronicle.RecordID{"a", "b"}},
-			{"by valid instant on an exclusive upper bound", chronicle.Query{ValidAt: apr}, []chronicle.RecordID{"b", "c", "d"}},
-			{"by valid range", chronicle.Query{Valid: chronicle.Between(apr, may)}, []chronicle.RecordID{"b", "c", "d"}},
-			{"by open-ended valid range", chronicle.Query{Valid: chronicle.Since(may)}, []chronicle.RecordID{"c", "d"}},
-			{"by unbounded-start valid range", chronicle.Query{Valid: chronicle.Until(mar)}, []chronicle.RecordID{"a"}},
+			{"by valid instant", chronicle.Query{ValidAt: mar()}, []chronicle.RecordID{"a", "b"}},
+			{"by valid instant on an exclusive upper bound", chronicle.Query{ValidAt: apr()}, []chronicle.RecordID{"b", "c", "d"}},
+			{"by valid range", chronicle.Query{Valid: chronicle.Between(apr(), may())}, []chronicle.RecordID{"b", "c", "d"}},
+			{"by open-ended valid range", chronicle.Query{Valid: chronicle.Since(may())}, []chronicle.RecordID{"c", "d"}},
+			{"by unbounded-start valid range", chronicle.Query{Valid: chronicle.Until(mar())}, []chronicle.RecordID{"a"}},
 			{"by transaction instant before anything was known", chronicle.Query{TxAt: before}, nil},
 			{"by kind matching nothing", chronicle.Query{Kind: "nonexistent"}, nil},
 			{"by entity matching nothing", chronicle.Query{Kind: employee, EntityID: "nope"}, nil},
@@ -672,7 +674,7 @@ func runQueryFilters(t T, newStore Factory) {
 		t.Run("when filtered on both axes at once", func(t T) {
 			t.Run("then the filters intersect rather than accumulate", func(t T) {
 				assertIDs(t, queryAll(t, f.store, chronicle.Query{
-					Kind: employee, ValidAt: mar, TxAt: f.tx2, ActorID: alice.ID,
+					Kind: employee, ValidAt: mar(), TxAt: f.tx2, ActorID: alice().ID,
 				}), []chronicle.RecordID{"a"})
 			})
 		})
@@ -705,7 +707,7 @@ func runPagination(t T, newStore Factory) {
 		for i := range 12 {
 			var validFrom time.Time
 			if i%4 != 3 {
-				validFrom = feb.AddDate(0, i%3, 0)
+				validFrom = feb().AddDate(0, i%3, 0)
 			}
 			batch = append(batch, chronicle.Record{
 				ID:        chronicle.RecordID(fmt.Sprintf("g1-%02d", i)),
@@ -713,10 +715,10 @@ func runPagination(t T, newStore Factory) {
 				EntityID:  fmt.Sprintf("e%02d", i),
 				Data:      []byte("v"),
 				ValidFrom: validFrom,
-				Actor:     alice,
+				Actor:     alice(),
 			})
 		}
-		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: batch})})
+		tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: batch})})
 
 		// A second generation at a later instant, so the leading key varies too.
 		var second []chronicle.Record
@@ -726,8 +728,8 @@ func runPagination(t T, newStore Factory) {
 				Kind:      invoice,
 				EntityID:  fmt.Sprintf("i%d", i),
 				Data:      []byte("v"),
-				ValidFrom: mar,
-				Actor:     bob,
+				ValidFrom: mar(),
+				Actor:     bob(),
 			})
 		}
 		apply(t, s, chronicle.ApplyRequest{TxAt: tx1.Add(time.Second), Plan: chronicle.StaticWrite(chronicle.Write{Insert: second})})
@@ -830,7 +832,7 @@ func runQueryValidation(t T, newStore Factory) {
 
 		t.Run("when its valid range is inverted", func(t T) {
 			t.Run("then it is rejected before any rows are read", func(t T) {
-				_, _, err := s.Query(ctx, chronicle.Query{Valid: chronicle.Between(apr, feb)})
+				_, _, err := s.Query(ctx, chronicle.Query{Valid: chronicle.Between(apr(), feb())})
 				if !errors.Is(err, chronicle.ErrInvalidInterval) {
 					t.Fatalf("Query = %v; want ErrInvalidInterval", err)
 				}
@@ -843,7 +845,7 @@ func runQueryValidation(t T, newStore Factory) {
 
 		t.Run("when its transaction range is inverted", func(t T) {
 			t.Run("then it is rejected and names the transaction axis", func(t T) {
-				_, _, err := s.Query(ctx, chronicle.Query{Tx: chronicle.Between(apr, feb)})
+				_, _, err := s.Query(ctx, chronicle.Query{Tx: chronicle.Between(apr(), feb())})
 				var ie *chronicle.IntervalError
 				if !errors.As(err, &ie) || ie.Field != "transaction" {
 					t.Fatalf("error = %v; want an *IntervalError naming the transaction axis", err)
@@ -910,10 +912,10 @@ func runLog(t T, newStore Factory) {
 			s := newStore(t)
 			l := chronicle.NewLog(s)
 
-			if _, err := l.Put(ctx, employee, "e1", []byte(`{"grade":"L3"}`), feb, time.Time{}, alice); err != nil {
+			if _, err := l.Put(ctx, employee, "e1", []byte(`{"grade":"L3"}`), feb(), time.Time{}, alice()); err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
-			second, err := l.Put(ctx, employee, "e1", []byte(`{"grade":"L4"}`), apr, jun, bob)
+			second, err := l.Put(ctx, employee, "e1", []byte(`{"grade":"L4"}`), apr(), jun(), bob())
 			if err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
@@ -939,10 +941,10 @@ func runLog(t T, newStore Factory) {
 				}
 				for i := range recs {
 					r := &recs[i]
-					if r.Actor.ID != alice.ID {
+					if r.Actor.ID != alice().ID {
 						t.Fatalf("remainder %s is attributed to %s; want the superseded record's "+
 							"author %s — a log must not claim someone asserted data they never sent",
-							r.ID, r.Actor.ID, alice.ID)
+							r.ID, r.Actor.ID, alice().ID)
 					}
 				}
 			})
@@ -967,7 +969,7 @@ func runLog(t T, newStore Factory) {
 				{"a NUL byte in a value", chronicle.WithMetaValue("k", "bad\x00value")},
 			} {
 				t.Run("then "+tc.name+" is rejected identically for every store", func(t T) {
-					_, err := l.Put(ctx, employee, "e-nul", []byte(`{"a":1}`), feb, time.Time{}, alice, tc.opt)
+					_, err := l.Put(ctx, employee, "e-nul", []byte(`{"a":1}`), feb(), time.Time{}, alice(), tc.opt)
 					if !errors.Is(err, chronicle.ErrInvalidMeta) {
 						t.Fatalf("Put = %v; want ErrInvalidMeta", err)
 					}
@@ -990,16 +992,16 @@ func runLog(t T, newStore Factory) {
 				put  func() (chronicle.Result, error)
 			}{
 				{"a NUL byte in the kind", func() (chronicle.Result, error) {
-					return l.Put(ctx, "bad\x00kind", "e-nul", []byte(`{"a":1}`), feb, time.Time{}, alice)
+					return l.Put(ctx, "bad\x00kind", "e-nul", []byte(`{"a":1}`), feb(), time.Time{}, alice())
 				}},
 				{"a NUL byte in the entity ID", func() (chronicle.Result, error) {
-					return l.Put(ctx, employee, "e\x00nul", []byte(`{"a":1}`), feb, time.Time{}, alice)
+					return l.Put(ctx, employee, "e\x00nul", []byte(`{"a":1}`), feb(), time.Time{}, alice())
 				}},
 				{"a NUL byte in the actor ID", func() (chronicle.Result, error) {
-					return l.Put(ctx, employee, "e-nul", []byte(`{"a":1}`), feb, time.Time{}, chronicle.Actor{ID: "u\x001"})
+					return l.Put(ctx, employee, "e-nul", []byte(`{"a":1}`), feb(), time.Time{}, chronicle.Actor{ID: "u\x001"})
 				}},
 				{"a NUL byte in the reason", func() (chronicle.Result, error) {
-					return l.Put(ctx, employee, "e-nul", []byte(`{"a":1}`), feb, time.Time{}, alice, chronicle.WithReason("why\x00not"))
+					return l.Put(ctx, employee, "e-nul", []byte(`{"a":1}`), feb(), time.Time{}, alice(), chronicle.WithReason("why\x00not"))
 				}},
 			} {
 				t.Run("then "+tc.name+" is rejected identically for every store", func(t T) {
@@ -1023,18 +1025,18 @@ func runLog(t T, newStore Factory) {
 			s := newStore(t)
 			l := chronicle.NewLog(s)
 
-			first, err := l.Put(ctx, employee, "e1", []byte(`{"salary":50000}`), feb, time.Time{}, alice)
+			first, err := l.Put(ctx, employee, "e1", []byte(`{"salary":50000}`), feb(), time.Time{}, alice())
 			if err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
-			corrected, err := l.Correct(ctx, employee, "e1", []byte(`{"salary":55000}`), feb, time.Time{}, bob,
+			corrected, err := l.Correct(ctx, employee, "e1", []byte(`{"salary":55000}`), feb(), time.Time{}, bob(),
 				chronicle.WithReason("payroll error"))
 			if err != nil {
 				t.Fatalf("Correct failed: %v", err)
 			}
 
 			t.Run("then what we believe now is the correction", func(t T) {
-				got, err := l.Get(ctx, employee, "e1", chronicle.As{ValidAt: mar, TxAt: corrected.TxAt})
+				got, err := l.Get(ctx, employee, "e1", chronicle.As{ValidAt: mar(), TxAt: corrected.TxAt})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
 				}
@@ -1043,7 +1045,7 @@ func runLog(t T, newStore Factory) {
 				}
 			})
 			t.Run("then what we believed before the correction is unchanged", func(t T) {
-				got, err := l.Get(ctx, employee, "e1", chronicle.As{ValidAt: mar, TxAt: first.TxAt})
+				got, err := l.Get(ctx, employee, "e1", chronicle.As{ValidAt: mar(), TxAt: first.TxAt})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
 				}
@@ -1057,14 +1059,14 @@ func runLog(t T, newStore Factory) {
 				if err != nil {
 					t.Fatalf("History failed: %v", err)
 				}
-				if len(recs) != 1 || recs[0].Reason != "payroll error" || recs[0].Actor.ID != bob.ID {
-					t.Fatalf("corrections = %+v; want one, by %s, reasoned", recs, bob.ID)
+				if len(recs) != 1 || recs[0].Reason != "payroll error" || recs[0].Actor.ID != bob().ID {
+					t.Fatalf("corrections = %+v; want one, by %s, reasoned", recs, bob().ID)
 				}
 			})
 			t.Run("then the change is visible field by field", func(t T) {
 				delta, err := l.Diff(ctx, employee, "e1",
-					chronicle.As{ValidAt: mar, TxAt: first.TxAt},
-					chronicle.As{ValidAt: mar, TxAt: corrected.TxAt})
+					chronicle.As{ValidAt: mar(), TxAt: first.TxAt},
+					chronicle.As{ValidAt: mar(), TxAt: corrected.TxAt})
 				if err != nil {
 					t.Fatalf("Diff failed: %v", err)
 				}
@@ -1078,9 +1080,9 @@ func runLog(t T, newStore Factory) {
 			s := newStore(t)
 			l := chronicle.NewLog(s)
 			for i := range 12 {
-				from := feb.AddDate(0, i%5, 0)
+				from := feb().AddDate(0, i%5, 0)
 				to := from.AddDate(0, 2, 0)
-				if _, err := l.Put(ctx, employee, "e1", fmt.Appendf(nil, `{"n":%d}`, i), from, to, alice); err != nil {
+				if _, err := l.Put(ctx, employee, "e1", fmt.Appendf(nil, `{"n":%d}`, i), from, to, alice()); err != nil {
 					t.Fatalf("Put %d failed: %v", i, err)
 				}
 			}
@@ -1141,17 +1143,17 @@ func runFieldHistory(t T, newStore Factory) {
 		s := newStore(t)
 		l := chronicle.NewLog(s)
 
-		first, err := l.Put(ctx, employee, "e1", []byte(`{"salary":100,"title":"eng"}`), feb, apr, alice)
+		first, err := l.Put(ctx, employee, "e1", []byte(`{"salary":100,"title":"eng"}`), feb(), apr(), alice())
 		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
-		corrected, err := l.Correct(ctx, employee, "e1", []byte(`{"salary":120,"title":"eng"}`), feb, apr, bob)
+		corrected, err := l.Correct(ctx, employee, "e1", []byte(`{"salary":120,"title":"eng"}`), feb(), apr(), bob())
 		if err != nil {
 			t.Fatalf("Correct failed: %v", err)
 		}
 
 		t.Run("then the salary field shows the assertion then the correction", func(t T) {
-			revs, err := l.FieldHistory(ctx, employee, "e1", "/salary", chronicle.As{ValidAt: mar})
+			revs, err := l.FieldHistory(ctx, employee, "e1", "/salary", chronicle.As{ValidAt: mar()})
 			if err != nil {
 				t.Fatalf("FieldHistory failed: %v", err)
 			}
@@ -1161,19 +1163,19 @@ func runFieldHistory(t T, newStore Factory) {
 			if revs[0].From.Present || !revs[0].To.Present || fmt.Sprint(revs[0].To.Value) != "100" {
 				t.Fatalf("first revision = %+v; want absent -> 100", revs[0])
 			}
-			if revs[0].Intent != chronicle.IntentAssert || revs[0].Actor.ID != alice.ID || !revs[0].TxAt.Equal(first.TxAt) {
+			if revs[0].Intent != chronicle.IntentAssert || revs[0].Actor.ID != alice().ID || !revs[0].TxAt.Equal(first.TxAt) {
 				t.Fatalf("first revision attribution = %+v; want assert by alice at %s", revs[0], first.TxAt)
 			}
 			if fmt.Sprint(revs[1].From.Value) != "100" || fmt.Sprint(revs[1].To.Value) != "120" {
 				t.Fatalf("second revision = %+v; want 100 -> 120", revs[1])
 			}
-			if revs[1].Intent != chronicle.IntentCorrection || revs[1].Actor.ID != bob.ID || !revs[1].TxAt.Equal(corrected.TxAt) {
+			if revs[1].Intent != chronicle.IntentCorrection || revs[1].Actor.ID != bob().ID || !revs[1].TxAt.Equal(corrected.TxAt) {
 				t.Fatalf("second revision attribution = %+v; want correction by bob at %s", revs[1], corrected.TxAt)
 			}
 		})
 
 		t.Run("then a field that did not change shows only its first appearance", func(t T) {
-			revs, err := l.FieldHistory(ctx, employee, "e1", "/title", chronicle.As{ValidAt: mar})
+			revs, err := l.FieldHistory(ctx, employee, "e1", "/title", chronicle.As{ValidAt: mar()})
 			if err != nil {
 				t.Fatalf("FieldHistory failed: %v", err)
 			}
@@ -1183,7 +1185,7 @@ func runFieldHistory(t T, newStore Factory) {
 		})
 
 		t.Run("then a descending walk reverses the order", func(t T) {
-			revs, err := l.FieldHistory(ctx, employee, "e1", "/salary", chronicle.As{ValidAt: mar}, chronicle.FieldHistoryDescending())
+			revs, err := l.FieldHistory(ctx, employee, "e1", "/salary", chronicle.As{ValidAt: mar()}, chronicle.FieldHistoryDescending())
 			if err != nil {
 				t.Fatalf("FieldHistory failed: %v", err)
 			}
@@ -1196,15 +1198,15 @@ func runFieldHistory(t T, newStore Factory) {
 	t.Run("when a later belief drops the field entirely", func(t T) {
 		s := newStore(t)
 		l := chronicle.NewLog(s)
-		if _, err := l.Put(ctx, employee, "e2", []byte(`{"salary":100}`), feb, apr, alice); err != nil {
+		if _, err := l.Put(ctx, employee, "e2", []byte(`{"salary":100}`), feb(), apr(), alice()); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
-		if _, err := l.Correct(ctx, employee, "e2", []byte(`null`), feb, apr, bob); err != nil {
+		if _, err := l.Correct(ctx, employee, "e2", []byte(`null`), feb(), apr(), bob()); err != nil {
 			t.Fatalf("Correct failed: %v", err)
 		}
 
 		t.Run("then the field goes from present to absent", func(t T) {
-			revs, err := l.FieldHistory(ctx, employee, "e2", "/salary", chronicle.As{ValidAt: mar})
+			revs, err := l.FieldHistory(ctx, employee, "e2", "/salary", chronicle.As{ValidAt: mar()})
 			if err != nil {
 				t.Fatalf("FieldHistory failed: %v", err)
 			}
@@ -1220,11 +1222,11 @@ func runFieldHistory(t T, newStore Factory) {
 	t.Run("when the field never existed", func(t T) {
 		s := newStore(t)
 		l := chronicle.NewLog(s)
-		if _, err := l.Put(ctx, employee, "e3", []byte(`{"salary":100}`), feb, apr, alice); err != nil {
+		if _, err := l.Put(ctx, employee, "e3", []byte(`{"salary":100}`), feb(), apr(), alice()); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 		t.Run("then a never-present path is an empty result, not an error", func(t T) {
-			revs, err := l.FieldHistory(ctx, employee, "e3", "/bonus", chronicle.As{ValidAt: mar})
+			revs, err := l.FieldHistory(ctx, employee, "e3", "/bonus", chronicle.As{ValidAt: mar()})
 			if err != nil {
 				t.Fatalf("FieldHistory failed: %v", err)
 			}
@@ -1233,7 +1235,7 @@ func runFieldHistory(t T, newStore Factory) {
 			}
 		})
 		t.Run("then a malformed pointer is ErrInvalidPath", func(t T) {
-			_, err := l.FieldHistory(ctx, employee, "e3", "not-a-pointer", chronicle.As{ValidAt: mar})
+			_, err := l.FieldHistory(ctx, employee, "e3", "not-a-pointer", chronicle.As{ValidAt: mar()})
 			if !errors.Is(err, chronicle.ErrInvalidPath) {
 				t.Fatalf("FieldHistory = %v; want ErrInvalidPath", err)
 			}

@@ -86,7 +86,7 @@ func TestPagination(t *testing.T) {
 		const n = 37
 		for i := range n {
 			clock.Advance(time.Hour)
-			from := t1.AddDate(0, 0, i*2)
+			from := t1().AddDate(0, 0, i*2)
 			mustPut(t, l, fmt.Sprintf("e-%d", i), fmt.Sprintf("v%d", i), from, from.AddDate(0, 0, 1))
 		}
 
@@ -158,10 +158,10 @@ func TestPagination(t *testing.T) {
 				Kind:      employee,
 				EntityID:  "shared",
 				Data:      fmt.Appendf(nil, `{"i":%d}`, i),
-				ValidFrom: t1,
-				ValidTo:   t3,
-				TxFrom:    t2,
-				Actor:     alice,
+				ValidFrom: t1(),
+				ValidTo:   t3(),
+				TxFrom:    t2(),
+				Actor:     alice(),
 			})
 		}
 		seedRecords(t, store, recs)
@@ -197,9 +197,9 @@ func TestPagination(t *testing.T) {
 		store := NewMemStore()
 		l := NewLog(store)
 		recs := []Record{
-			{ID: "a", Kind: employee, EntityID: "e", TxFrom: t1, ValidTo: t2, Actor: alice},
-			{ID: "b", Kind: employee, EntityID: "e", TxFrom: t1, ValidFrom: t2, ValidTo: t3, Actor: alice},
-			{ID: "c", Kind: employee, EntityID: "e", TxFrom: t1, ValidFrom: t3, Actor: alice},
+			{ID: "a", Kind: employee, EntityID: "e", TxFrom: t1(), ValidTo: t2(), Actor: alice()},
+			{ID: "b", Kind: employee, EntityID: "e", TxFrom: t1(), ValidFrom: t2(), ValidTo: t3(), Actor: alice()},
+			{ID: "c", Kind: employee, EntityID: "e", TxFrom: t1(), ValidFrom: t3(), Actor: alice()},
 		}
 		seedRecords(t, store, recs)
 
@@ -222,7 +222,7 @@ func TestPagination(t *testing.T) {
 		l, _, clock := newTestLog(t)
 		for i := range 5 {
 			clock.Advance(time.Hour)
-			mustPut(t, l, fmt.Sprintf("e-%d", i), "v", t1, t3)
+			mustPut(t, l, fmt.Sprintf("e-%d", i), "v", t1(), t3())
 		}
 		_, cursor, err := l.Query(ctx, Query{Kind: employee, Limit: 2})
 		if err != nil {
@@ -286,7 +286,7 @@ func TestPagination(t *testing.T) {
 					t.Fatalf("decoding the cursor failed: %v", err)
 				}
 				parts := strings.Split(string(raw), "\x1f")
-				parts[1] = t5.Format(time.RFC3339Nano)
+				parts[1] = t5().Format(time.RFC3339Nano)
 				tampered := Cursor(base64.RawURLEncoding.EncodeToString([]byte(strings.Join(parts, "\x1f"))))
 				_, _, err = l.Query(ctx, Query{Kind: employee, After: tampered})
 				if !errors.Is(err, ErrInvalidCursor) {
@@ -310,10 +310,10 @@ func TestPagination(t *testing.T) {
 
 	t.Run("given a cursor round trip", func(t *testing.T) {
 		cases := []Record{
-			{ID: "plain", TxFrom: t1, ValidFrom: t2},
-			{ID: "unbounded valid start", TxFrom: t1},
-			{ID: "sub-second precision", TxFrom: t1.Add(123456789 * time.Nanosecond), ValidFrom: t2.Add(987654321 * time.Nanosecond)},
-			{ID: "id with punctuation -_.", TxFrom: t1, ValidFrom: t2},
+			{ID: "plain", TxFrom: t1(), ValidFrom: t2()},
+			{ID: "unbounded valid start", TxFrom: t1()},
+			{ID: "sub-second precision", TxFrom: t1().Add(123456789 * time.Nanosecond), ValidFrom: t2().Add(987654321 * time.Nanosecond)},
+			{ID: "id with punctuation -_.", TxFrom: t1(), ValidFrom: t2()},
 		}
 		for _, rec := range cases {
 			t.Run("when the record is "+string(rec.ID), func(t *testing.T) {
@@ -337,7 +337,7 @@ func TestPagination(t *testing.T) {
 		t.Run("when it is used as a starting point", func(t *testing.T) {
 			t.Run("then it means the beginning rather than an error", func(t *testing.T) {
 				l, _, _ := newTestLog(t)
-				mustPut(t, l, "e", "v", t1, t3)
+				mustPut(t, l, "e", "v", t1(), t3())
 				recs, _, err := l.Query(ctx, Query{Kind: employee, After: NoCursor})
 				if err != nil {
 					t.Fatalf("Query with NoCursor = %v; want no error", err)

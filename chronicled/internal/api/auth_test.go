@@ -78,8 +78,8 @@ func TestRoleEnforcement(t *testing.T) {
 	wantStatus(t, resp, body, http.StatusCreated)
 	var res resultDTO
 	decode(t, body, &res)
-	if res.Record.Actor.ID != adminActor.ID {
-		t.Fatalf("admin write stamped actor %q, want %q", res.Record.Actor.ID, adminActor.ID)
+	if res.Record.Actor.ID != adminActor().ID {
+		t.Fatalf("admin write stamped actor %q, want %q", res.Record.Actor.ID, adminActor().ID)
 	}
 
 	// Both roles can read.

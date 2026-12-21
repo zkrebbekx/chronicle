@@ -20,18 +20,19 @@ import (
 
 // Valid-time constants shared by the integration tests. Whole seconds, so that
 // timestamptz's microsecond resolution is never the thing under test.
-var (
-	march = time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC)
-	april = time.Date(2020, 4, 1, 0, 0, 0, 0, time.UTC)
-	may   = time.Date(2020, 5, 1, 0, 0, 0, 0, time.UTC)
-	june  = time.Date(2020, 6, 1, 0, 0, 0, 0, time.UTC)
-	july  = time.Date(2020, 7, 1, 0, 0, 0, 0, time.UTC)
-)
+func march() time.Time { return time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC) }
 
-var (
-	alice = chronicle.Actor{ID: "u-alice", Type: "user", Name: "Alice"}
-	bob   = chronicle.Actor{ID: "u-bob", Type: "service", Name: "Bob"}
-)
+func april() time.Time { return time.Date(2020, 4, 1, 0, 0, 0, 0, time.UTC) }
+
+func may() time.Time { return time.Date(2020, 5, 1, 0, 0, 0, 0, time.UTC) }
+
+func june() time.Time { return time.Date(2020, 6, 1, 0, 0, 0, 0, time.UTC) }
+
+func july() time.Time { return time.Date(2020, 7, 1, 0, 0, 0, 0, time.UTC) }
+
+func alice() chronicle.Actor { return chronicle.Actor{ID: "u-alice", Type: "user", Name: "Alice"} }
+
+func bob() chronicle.Actor { return chronicle.Actor{ID: "u-bob", Type: "service", Name: "Bob"} }
 
 // DSNEnv names the environment variable holding the test database's
 // connection string. Without it every integration test skips, so the suite
@@ -41,7 +42,10 @@ const DSNEnv = "CHRONICLE_TEST_DSN"
 
 // schemaSeq numbers the per-test schemas so that tests running in parallel,
 // and separate `go test` invocations against one database, cannot collide.
-var schemaSeq atomic.Uint64
+//
+// It is a global on purpose: it must be unique across every test in the
+// binary, and no value narrower than the process can promise that.
+var schemaSeq atomic.Uint64 //nolint:gochecknoglobals // see above.
 
 // fixtureT is the reporting surface the fixture helpers need. It is an
 // interface rather than *testing.T because the conformance suite hands its

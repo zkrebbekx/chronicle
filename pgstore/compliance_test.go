@@ -59,14 +59,14 @@ func TestComplianceEndToEnd(t *testing.T) {
 		// subject; every earlier generation ends up superseded.
 		var last chronicle.Result
 		for i, payload := range []string{`{"v":1}`, `{"v":2}`, `{"v":3}`} {
-			res, err := log.Put(ctx, "employee", "alice", []byte(payload), march, time.Time{}, alice,
+			res, err := log.Put(ctx, "employee", "alice", []byte(payload), march(), time.Time{}, alice(),
 				chronicle.WithReason(fmt.Sprintf("generation %d", i+1)))
 			if err != nil {
 				t.Fatalf("Put %d failed: %v", i, err)
 			}
 			last = res
 		}
-		res, err := log.Put(ctx, "employee", "alice", []byte(`{"v":4,"name":"Alice"}`), march, time.Time{}, bob,
+		res, err := log.Put(ctx, "employee", "alice", []byte(`{"v":4,"name":"Alice"}`), march(), time.Time{}, bob(),
 			chronicle.WithSubject("subject-alice"))
 		if err != nil {
 			t.Fatalf("encrypted Put failed: %v", err)
@@ -92,9 +92,9 @@ func TestComplianceEndToEnd(t *testing.T) {
 			_, err := store.PlaceHold(ctx, chronicle.Hold{
 				ID:            "matter-7",
 				Kind:          "employee",
-				EffectiveFrom: march, // backdated: the duty attached before anyone placed the hold
+				EffectiveFrom: march(), // backdated: the duty attached before anyone placed the hold
 				Reason:        "anticipated litigation",
-				PlacedBy:      alice,
+				PlacedBy:      alice(),
 			})
 			if err != nil {
 				t.Fatalf("PlaceHold failed: %v", err)
@@ -117,7 +117,7 @@ func TestComplianceEndToEnd(t *testing.T) {
 			})
 
 			t.Run("when the hold is released and the sweep re-runs with an archive hook", func(t *testing.T) {
-				if _, err := store.ReleaseHold(ctx, "matter-7", bob, "matter settled"); err != nil {
+				if _, err := store.ReleaseHold(ctx, "matter-7", bob(), "matter settled"); err != nil {
 					t.Fatalf("ReleaseHold failed: %v", err)
 				}
 				var archived []chronicle.RecordID
@@ -147,7 +147,7 @@ func TestComplianceEndToEnd(t *testing.T) {
 						t.Fatalf("Holds = (%v, %v); want the released hold", holds, err)
 					}
 					h := holds[0]
-					if h.ReleasedAt.IsZero() || h.ReleasedBy.ID != bob.ID || !h.EffectiveFrom.Equal(march) {
+					if h.ReleasedAt.IsZero() || h.ReleasedBy.ID != bob().ID || !h.EffectiveFrom.Equal(march()) {
 						t.Fatalf("hold = %+v; want release recorded and the backdated effective instant intact", h)
 					}
 				})
@@ -164,7 +164,7 @@ func TestComplianceEndToEnd(t *testing.T) {
 		})
 
 		t.Run("when the survivor is read and shredded", func(t *testing.T) {
-			got, err := log.Get(ctx, "employee", "alice", chronicle.ValidAt(june))
+			got, err := log.Get(ctx, "employee", "alice", chronicle.ValidAt(june()))
 			if err != nil || !strings.Contains(string(got.Data), "Alice") {
 				t.Fatalf("Get = (%s, %v); want the decrypted survivor", got, err)
 			}
@@ -172,7 +172,7 @@ func TestComplianceEndToEnd(t *testing.T) {
 				t.Fatalf("DestroyKey failed: %v", err)
 			}
 			t.Run("then the value is unrecoverable and the structure is not", func(t *testing.T) {
-				if _, err := log.Get(ctx, "employee", "alice", chronicle.ValidAt(june)); !errors.Is(err, chronicle.ErrShredded) {
+				if _, err := log.Get(ctx, "employee", "alice", chronicle.ValidAt(june())); !errors.Is(err, chronicle.ErrShredded) {
 					t.Fatalf("Get after shred = %v; want ErrShredded", err)
 				}
 				recs, err := log.History(ctx, "employee", "alice")
@@ -222,7 +222,7 @@ func TestHoldsAcrossConnections(t *testing.T) {
 
 	t.Run("given a hold placed through one connection", func(t *testing.T) {
 		store, schema := newStoreNamed(t, db)
-		if _, err := store.PlaceHold(ctx, chronicle.Hold{ID: "m1", Kind: "employee", PlacedBy: alice}); err != nil {
+		if _, err := store.PlaceHold(ctx, chronicle.Hold{ID: "m1", Kind: "employee", PlacedBy: alice()}); err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
 		}
 
@@ -236,7 +236,7 @@ func TestHoldsAcrossConnections(t *testing.T) {
 				}
 			})
 			t.Run("then releasing there is visible here", func(t *testing.T) {
-				if _, err := attached.ReleaseHold(ctx, "m1", bob, "done"); err != nil {
+				if _, err := attached.ReleaseHold(ctx, "m1", bob(), "done"); err != nil {
 					t.Fatalf("ReleaseHold failed: %v", err)
 				}
 				back, err := store.Holds(ctx)
@@ -336,10 +336,10 @@ func TestComplianceValidation(t *testing.T) {
 				if _, err := store.Tombstones(cctx, "employee", "e1"); !errors.Is(err, context.Canceled) {
 					t.Fatalf("Tombstones = %v", err)
 				}
-				if _, err := store.PlaceHold(cctx, chronicle.Hold{ID: "h", PlacedBy: alice}); !errors.Is(err, context.Canceled) {
+				if _, err := store.PlaceHold(cctx, chronicle.Hold{ID: "h", PlacedBy: alice()}); !errors.Is(err, context.Canceled) {
 					t.Fatalf("PlaceHold = %v", err)
 				}
-				if _, err := store.ReleaseHold(cctx, "h", alice, ""); !errors.Is(err, context.Canceled) {
+				if _, err := store.ReleaseHold(cctx, "h", alice(), ""); !errors.Is(err, context.Canceled) {
 					t.Fatalf("ReleaseHold = %v", err)
 				}
 				if _, err := store.Holds(cctx); !errors.Is(err, context.Canceled) {
@@ -396,10 +396,10 @@ func TestComplianceSadPaths(t *testing.T) {
 				if _, err := store.Tombstones(ctx, "employee", "e1"); err == nil {
 					t.Fatal("Tombstones over a missing table = nil error")
 				}
-				if _, err := store.PlaceHold(ctx, chronicle.Hold{ID: "h", PlacedBy: alice}); err == nil {
+				if _, err := store.PlaceHold(ctx, chronicle.Hold{ID: "h", PlacedBy: alice()}); err == nil {
 					t.Fatal("PlaceHold over a missing table = nil error")
 				}
-				if _, err := store.ReleaseHold(ctx, "h", alice, ""); err == nil {
+				if _, err := store.ReleaseHold(ctx, "h", alice(), ""); err == nil {
 					t.Fatal("ReleaseHold over a missing table = nil error")
 				}
 				if _, err := store.Holds(ctx); err == nil {

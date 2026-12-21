@@ -13,8 +13,8 @@ import (
 func seedSuperseded(t *testing.T, s *MemStore) (old, current Record) {
 	t.Helper()
 	ctx := t.Context()
-	tx1, err := s.Apply(ctx, ApplyRequest{TxAt: t1, Plan: StaticWrite(Write{Insert: []Record{{
-		ID: "r-old", Kind: "employee", EntityID: "e1", Data: []byte("v1"), ValidFrom: t1, Actor: alice,
+	tx1, err := s.Apply(ctx, ApplyRequest{TxAt: t1(), Plan: StaticWrite(Write{Insert: []Record{{
+		ID: "r-old", Kind: "employee", EntityID: "e1", Data: []byte("v1"), ValidFrom: t1(), Actor: alice(),
 	}}})})
 	if err != nil {
 		t.Fatalf("seed Apply failed: %v", err)
@@ -22,7 +22,7 @@ func seedSuperseded(t *testing.T, s *MemStore) (old, current Record) {
 	_, err = s.Apply(ctx, ApplyRequest{TxAt: tx1.Add(time.Second), Plan: StaticWrite(Write{
 		Supersede: []RecordID{"r-old"},
 		Insert: []Record{{
-			ID: "r-cur", Kind: "employee", EntityID: "e1", Data: []byte("v2"), ValidFrom: t1, Actor: alice,
+			ID: "r-cur", Kind: "employee", EntityID: "e1", Data: []byte("v2"), ValidFrom: t1(), Actor: alice(),
 		}},
 	})})
 	if err != nil {
@@ -109,9 +109,9 @@ func TestMemStoreDelete(t *testing.T) {
 
 	t.Run("given a superseded record carrying a chain hash", func(t *testing.T) {
 		s := NewMemStore()
-		tx1, err := s.Apply(ctx, ApplyRequest{TxAt: t1, Plan: StaticWrite(Write{Insert: []Record{{
+		tx1, err := s.Apply(ctx, ApplyRequest{TxAt: t1(), Plan: StaticWrite(Write{Insert: []Record{{
 			ID: "r-chained", Kind: "employee", EntityID: "e1", Data: []byte("v1"),
-			ValidFrom: t1, Actor: alice,
+			ValidFrom: t1(), Actor: alice(),
 			Meta: map[string]string{MetaChain: "v1:00ff", "ticket": "HR-1"},
 		}}})})
 		if err != nil {
@@ -120,7 +120,7 @@ func TestMemStoreDelete(t *testing.T) {
 		_, err = s.Apply(ctx, ApplyRequest{TxAt: tx1.Add(time.Second), Plan: StaticWrite(Write{
 			Supersede: []RecordID{"r-chained"},
 			Insert: []Record{{
-				ID: "r-cur", Kind: "employee", EntityID: "e1", Data: []byte("v2"), ValidFrom: t1, Actor: alice,
+				ID: "r-cur", Kind: "employee", EntityID: "e1", Data: []byte("v2"), ValidFrom: t1(), Actor: alice(),
 			}},
 		})})
 		if err != nil {
@@ -184,10 +184,10 @@ func TestMemStoreDelete(t *testing.T) {
 			if _, err := s.Tombstones(ctx, "employee", "e1"); !errors.Is(err, ErrClosed) {
 				t.Fatalf("Tombstones = %v; want ErrClosed", err)
 			}
-			if _, err := s.PlaceHold(ctx, Hold{ID: "h", PlacedBy: alice}); !errors.Is(err, ErrClosed) {
+			if _, err := s.PlaceHold(ctx, Hold{ID: "h", PlacedBy: alice()}); !errors.Is(err, ErrClosed) {
 				t.Fatalf("PlaceHold = %v; want ErrClosed", err)
 			}
-			if _, err := s.ReleaseHold(ctx, "h", alice, ""); !errors.Is(err, ErrClosed) {
+			if _, err := s.ReleaseHold(ctx, "h", alice(), ""); !errors.Is(err, ErrClosed) {
 				t.Fatalf("ReleaseHold = %v; want ErrClosed", err)
 			}
 			if _, err := s.Holds(ctx); !errors.Is(err, ErrClosed) {
@@ -207,10 +207,10 @@ func TestMemStoreDelete(t *testing.T) {
 			if _, err := s.Tombstones(cctx, "employee", "e1"); !errors.Is(err, context.Canceled) {
 				t.Fatalf("Tombstones = %v; want context.Canceled", err)
 			}
-			if _, err := s.PlaceHold(cctx, Hold{ID: "h", PlacedBy: alice}); !errors.Is(err, context.Canceled) {
+			if _, err := s.PlaceHold(cctx, Hold{ID: "h", PlacedBy: alice()}); !errors.Is(err, context.Canceled) {
 				t.Fatalf("PlaceHold = %v; want context.Canceled", err)
 			}
-			if _, err := s.ReleaseHold(cctx, "h", alice, ""); !errors.Is(err, context.Canceled) {
+			if _, err := s.ReleaseHold(cctx, "h", alice(), ""); !errors.Is(err, context.Canceled) {
 				t.Fatalf("ReleaseHold = %v; want context.Canceled", err)
 			}
 			if _, err := s.Holds(cctx); !errors.Is(err, context.Canceled) {
@@ -231,11 +231,11 @@ func TestMemStoreHolds(t *testing.T) {
 			Kind:          "employee",
 			EffectiveFrom: backdated,
 			Reason:        "anticipated litigation",
-			PlacedBy:      alice,
+			PlacedBy:      alice(),
 			// A caller trying to write the audit fields directly:
-			PlacedAt:   t1,
-			ReleasedAt: t2,
-			ReleasedBy: bob,
+			PlacedAt:   t1(),
+			ReleasedAt: t2(),
+			ReleasedBy: bob(),
 		})
 		if err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
@@ -248,7 +248,7 @@ func TestMemStoreHolds(t *testing.T) {
 			}
 		})
 		t.Run("then PlacedAt is store-assigned, not the caller's", func(t *testing.T) {
-			if placed.PlacedAt.IsZero() || placed.PlacedAt.Equal(t1) {
+			if placed.PlacedAt.IsZero() || placed.PlacedAt.Equal(t1()) {
 				t.Fatalf("PlacedAt = %s; a caller must not write the control's own timeline", placed.PlacedAt)
 			}
 		})
@@ -264,7 +264,7 @@ func TestMemStoreHolds(t *testing.T) {
 			}
 		})
 		t.Run("then placing the same ID again is refused", func(t *testing.T) {
-			_, err := s.PlaceHold(ctx, Hold{ID: "matter-1", PlacedBy: bob})
+			_, err := s.PlaceHold(ctx, Hold{ID: "matter-1", PlacedBy: bob()})
 			if !errors.Is(err, ErrHoldExists) {
 				t.Fatalf("PlaceHold = %v; want ErrHoldExists", err)
 			}
@@ -275,12 +275,12 @@ func TestMemStoreHolds(t *testing.T) {
 		})
 
 		t.Run("when it is released", func(t *testing.T) {
-			released, err := s.ReleaseHold(ctx, "matter-1", bob, "matter settled")
+			released, err := s.ReleaseHold(ctx, "matter-1", bob(), "matter settled")
 			if err != nil {
 				t.Fatalf("ReleaseHold failed: %v", err)
 			}
 			t.Run("then the release is attributed and timestamped by the store", func(t *testing.T) {
-				if released.ReleasedAt.IsZero() || released.ReleasedBy.ID != bob.ID || released.ReleaseReason != "matter settled" {
+				if released.ReleasedAt.IsZero() || released.ReleasedBy.ID != bob().ID || released.ReleaseReason != "matter settled" {
 					t.Fatalf("release = %+v; want bob's attributed release", released)
 				}
 			})
@@ -291,7 +291,7 @@ func TestMemStoreHolds(t *testing.T) {
 				}
 			})
 			t.Run("then releasing again is refused rather than rewriting the first release", func(t *testing.T) {
-				if _, err := s.ReleaseHold(ctx, "matter-1", alice, ""); !errors.Is(err, ErrHoldReleased) {
+				if _, err := s.ReleaseHold(ctx, "matter-1", alice(), ""); !errors.Is(err, ErrHoldReleased) {
 					t.Fatalf("second release = %v; want ErrHoldReleased", err)
 				}
 			})
@@ -306,7 +306,7 @@ func TestMemStoreHolds(t *testing.T) {
 			want error
 		}{
 			{"placement without an ID", func() error {
-				_, err := s.PlaceHold(ctx, Hold{PlacedBy: alice})
+				_, err := s.PlaceHold(ctx, Hold{PlacedBy: alice()})
 				return err
 			}(), ErrMissingHoldID},
 			{"placement without an actor", func() error {
@@ -314,7 +314,7 @@ func TestMemStoreHolds(t *testing.T) {
 				return err
 			}(), ErrMissingActor},
 			{"release without an ID", func() error {
-				_, err := s.ReleaseHold(ctx, "", alice, "")
+				_, err := s.ReleaseHold(ctx, "", alice(), "")
 				return err
 			}(), ErrMissingHoldID},
 			{"release without an actor", func() error {
@@ -322,7 +322,7 @@ func TestMemStoreHolds(t *testing.T) {
 				return err
 			}(), ErrMissingActor},
 			{"release of an unknown hold", func() error {
-				_, err := s.ReleaseHold(ctx, "no-such-hold", alice, "")
+				_, err := s.ReleaseHold(ctx, "no-such-hold", alice(), "")
 				return err
 			}(), ErrNotFound},
 		}
@@ -367,29 +367,29 @@ func TestHoldSemantics(t *testing.T) {
 	})
 
 	t.Run("given a hold's effective interval", func(t *testing.T) {
-		h := Hold{EffectiveFrom: t1, ReleasedAt: t3}
+		h := Hold{EffectiveFrom: t1(), ReleasedAt: t3()}
 		t.Run("when probed across it", func(t *testing.T) {
 			t.Run("then it is half-open, like every chronicle interval", func(t *testing.T) {
-				if h.ActiveAt(t1.Add(-time.Second)) {
+				if h.ActiveAt(t1().Add(-time.Second)) {
 					t.Fatal("active before EffectiveFrom")
 				}
-				if !h.ActiveAt(t1) {
+				if !h.ActiveAt(t1()) {
 					t.Fatal("inactive at EffectiveFrom; the lower bound is inclusive")
 				}
-				if !h.ActiveAt(t2) {
+				if !h.ActiveAt(t2()) {
 					t.Fatal("inactive between the bounds")
 				}
-				if h.ActiveAt(t3) {
+				if h.ActiveAt(t3()) {
 					t.Fatal("active at ReleasedAt; the upper bound is exclusive")
 				}
 			})
 		})
 		t.Run("when the bounds are unbounded", func(t *testing.T) {
 			t.Run("then a zero EffectiveFrom means always was, a zero ReleasedAt means still is", func(t *testing.T) {
-				if !(Hold{}).ActiveAt(t1) {
+				if !(Hold{}).ActiveAt(t1()) {
 					t.Fatal("a hold with no bounds is always active until released")
 				}
-				if (Hold{EffectiveFrom: t2}).ActiveAt(t1) {
+				if (Hold{EffectiveFrom: t2()}).ActiveAt(t1()) {
 					t.Fatal("a future-dated hold must not be active yet")
 				}
 			})

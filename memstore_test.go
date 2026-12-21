@@ -70,7 +70,7 @@ func TestMemStore(t *testing.T) {
 				}
 			})
 			t.Run("then a lookup reports not found", func(t *testing.T) {
-				_, err := s.Get(ctx, GetQuery{Kind: employee, EntityID: "e", ValidAt: t1, TxAt: t1})
+				_, err := s.Get(ctx, GetQuery{Kind: employee, EntityID: "e", ValidAt: t1(), TxAt: t1()})
 				if !errors.Is(err, ErrNotFound) {
 					t.Fatalf("Get = %v; want ErrNotFound", err)
 				}
@@ -89,20 +89,20 @@ func TestMemStore(t *testing.T) {
 
 	t.Run("given a store with a record", func(t *testing.T) {
 		s := NewMemStore()
-		rec := Record{ID: "r1", Kind: employee, EntityID: "e", Data: []byte("v"), ValidFrom: t1, ValidTo: t3, TxFrom: t1, Actor: alice}
+		rec := Record{ID: "r1", Kind: employee, EntityID: "e", Data: []byte("v"), ValidFrom: t1(), ValidTo: t3(), TxFrom: t1(), Actor: alice()}
 		seedRecords(t, s, []Record{rec})
 
 		t.Run("when the same ID is inserted again", func(t *testing.T) {
 			t.Run("then the original is kept rather than overwritten", func(t *testing.T) {
 				dup := rec
 				dup.Data = []byte("overwritten")
-				if _, err := s.Apply(ctx, ApplyRequest{TxAt: t2, Plan: StaticWrite(Write{Insert: []Record{dup}})}); err != nil {
+				if _, err := s.Apply(ctx, ApplyRequest{TxAt: t2(), Plan: StaticWrite(Write{Insert: []Record{dup}})}); err != nil {
 					t.Fatalf("Apply failed: %v", err)
 				}
 				if s.Len() != 1 {
 					t.Fatalf("Len() = %d; want 1 — a duplicate ID must not add a row", s.Len())
 				}
-				got, err := s.Get(ctx, GetQuery{Kind: employee, EntityID: "e", ValidAt: t2, TxAt: t2})
+				got, err := s.Get(ctx, GetQuery{Kind: employee, EntityID: "e", ValidAt: t2(), TxAt: t2()})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
 				}
@@ -113,7 +113,7 @@ func TestMemStore(t *testing.T) {
 		})
 
 		t.Run("when it is superseded", func(t *testing.T) {
-			if _, err := s.Apply(ctx, ApplyRequest{TxAt: t2, Plan: StaticWrite(Write{Supersede: []RecordID{"r1"}})}); err != nil {
+			if _, err := s.Apply(ctx, ApplyRequest{TxAt: t2(), Plan: StaticWrite(Write{Supersede: []RecordID{"r1"}})}); err != nil {
 				t.Fatalf("Apply failed: %v", err)
 			}
 			t.Run("then its transaction interval is closed", func(t *testing.T) {
@@ -121,32 +121,32 @@ func TestMemStore(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Query failed: %v", err)
 				}
-				if len(recs) != 1 || !recs[0].TxTo.Equal(t2) {
-					t.Fatalf("TxTo = %v; want %s", recs[0].TxTo, t2)
+				if len(recs) != 1 || !recs[0].TxTo.Equal(t2()) {
+					t.Fatalf("TxTo = %v; want %s", recs[0].TxTo, t2())
 				}
 			})
 			t.Run("then superseding again is idempotent", func(t *testing.T) {
-				if _, err := s.Apply(ctx, ApplyRequest{TxAt: t4, Plan: StaticWrite(Write{Supersede: []RecordID{"r1"}})}); err != nil {
+				if _, err := s.Apply(ctx, ApplyRequest{TxAt: t4(), Plan: StaticWrite(Write{Supersede: []RecordID{"r1"}})}); err != nil {
 					t.Fatalf("Apply failed: %v", err)
 				}
 				recs, _, err := s.Query(ctx, Query{})
 				if err != nil {
 					t.Fatalf("Query failed: %v", err)
 				}
-				if !recs[0].TxTo.Equal(t2) {
+				if !recs[0].TxTo.Equal(t2()) {
 					t.Fatalf("TxTo = %s; want the original %s — transaction time is never rewritten",
-						recs[0].TxTo, t2)
+						recs[0].TxTo, t2())
 				}
 			})
 			t.Run("then superseding an unknown ID is not an error", func(t *testing.T) {
-				if _, err := s.Apply(ctx, ApplyRequest{TxAt: t4, Plan: StaticWrite(Write{Supersede: []RecordID{"nope"}})}); err != nil {
+				if _, err := s.Apply(ctx, ApplyRequest{TxAt: t4(), Plan: StaticWrite(Write{Supersede: []RecordID{"nope"}})}); err != nil {
 					t.Fatalf("Apply of an unknown ID = %v; want nil", err)
 				}
 			})
 			t.Run("then the same supersession alongside an insert is a conflict", func(t *testing.T) {
-				_, err := s.Apply(ctx, ApplyRequest{TxAt: t4, Plan: StaticWrite(Write{
+				_, err := s.Apply(ctx, ApplyRequest{TxAt: t4(), Plan: StaticWrite(Write{
 					Supersede: []RecordID{"r1"},
-					Insert:    []Record{{ID: "r2", Kind: employee, EntityID: "e", TxFrom: t4, Actor: alice}},
+					Insert:    []Record{{ID: "r2", Kind: employee, EntityID: "e", TxFrom: t4(), Actor: alice()}},
 				})})
 				if !errors.Is(err, ErrConflict) {
 					t.Fatalf("Apply = %v; want ErrConflict — a split planned against a record "+
@@ -157,9 +157,9 @@ func TestMemStore(t *testing.T) {
 				}
 			})
 			t.Run("then an unknown supersession alongside an insert is a conflict too", func(t *testing.T) {
-				_, err := s.Apply(ctx, ApplyRequest{TxAt: t4, Plan: StaticWrite(Write{
+				_, err := s.Apply(ctx, ApplyRequest{TxAt: t4(), Plan: StaticWrite(Write{
 					Supersede: []RecordID{"nope"},
-					Insert:    []Record{{ID: "r3", Kind: employee, EntityID: "e", TxFrom: t4, Actor: alice}},
+					Insert:    []Record{{ID: "r3", Kind: employee, EntityID: "e", TxFrom: t4(), Actor: alice()}},
 				})})
 				if !errors.Is(err, ErrConflict) {
 					t.Fatalf("Apply = %v; want ErrConflict", err)
@@ -169,22 +169,22 @@ func TestMemStore(t *testing.T) {
 	})
 
 	t.Run("given a store that assigns transaction time itself", func(t *testing.T) {
-		s := newStampingStore(t1)
-		l := NewLog(s, WithClock(NewFixedClock(t0)))
+		s := newStampingStore(t1())
+		l := NewLog(s, WithClock(NewFixedClock(t0())))
 
 		t.Run("when writes are made through a log", func(t *testing.T) {
-			first, err := l.Put(ctx, employee, "e", []byte("v1"), t1, time.Time{}, alice)
+			first, err := l.Put(ctx, employee, "e", []byte("v1"), t1(), time.Time{}, alice())
 			if err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
-			second, err := l.Put(ctx, employee, "e", []byte("v2"), t1, time.Time{}, bob)
+			second, err := l.Put(ctx, employee, "e", []byte("v2"), t1(), time.Time{}, bob())
 			if err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
 
 			t.Run("then the log reports the store's instant, not its own clock", func(t *testing.T) {
-				if !first.TxAt.Equal(t1.Add(time.Hour)) {
-					t.Fatalf("TxAt = %s; want the store's %s", first.TxAt, t1.Add(time.Hour))
+				if !first.TxAt.Equal(t1().Add(time.Hour)) {
+					t.Fatalf("TxAt = %s; want the store's %s", first.TxAt, t1().Add(time.Hour))
 				}
 				if !second.TxAt.After(first.TxAt) {
 					t.Fatalf("TxAt did not advance: %s then %s", first.TxAt, second.TxAt)
@@ -216,9 +216,9 @@ func TestMemStore(t *testing.T) {
 	t.Run("given a store that reports conflicts", func(t *testing.T) {
 		t.Run("when the conflicts stop within the retry budget", func(t *testing.T) {
 			s := &conflictStore{Store: NewMemStore(), remaining: 2}
-			l := NewLog(s, WithClock(NewFixedClock(t0)))
+			l := NewLog(s, WithClock(NewFixedClock(t0())))
 			t.Run("then the write eventually lands", func(t *testing.T) {
-				if _, err := l.Put(ctx, employee, "e", []byte("v"), t1, t3, alice); err != nil {
+				if _, err := l.Put(ctx, employee, "e", []byte("v"), t1(), t3(), alice()); err != nil {
 					t.Fatalf("Put = %v; want the retry to succeed", err)
 				}
 				if s.attempts != 3 {
@@ -229,9 +229,9 @@ func TestMemStore(t *testing.T) {
 
 		t.Run("when the conflicts outlast the retry budget", func(t *testing.T) {
 			s := &conflictStore{Store: NewMemStore(), remaining: 100}
-			l := NewLog(s, WithClock(NewFixedClock(t0)), WithWriteRetries(2))
+			l := NewLog(s, WithClock(NewFixedClock(t0())), WithWriteRetries(2))
 			t.Run("then the write reports a conflict naming the entity", func(t *testing.T) {
-				_, err := l.Put(ctx, employee, "e", []byte("v"), t1, t3, alice)
+				_, err := l.Put(ctx, employee, "e", []byte("v"), t1(), t3(), alice())
 				if !errors.Is(err, ErrConflict) {
 					t.Fatalf("Put = %v; want ErrConflict", err)
 				}
@@ -247,9 +247,9 @@ func TestMemStore(t *testing.T) {
 
 		t.Run("when retries are disabled", func(t *testing.T) {
 			s := &conflictStore{Store: NewMemStore(), remaining: 1}
-			l := NewLog(s, WithClock(NewFixedClock(t0)), WithWriteRetries(-1))
+			l := NewLog(s, WithClock(NewFixedClock(t0())), WithWriteRetries(-1))
 			t.Run("then the first conflict is fatal", func(t *testing.T) {
-				if _, err := l.Put(ctx, employee, "e", []byte("v"), t1, t3, alice); !errors.Is(err, ErrConflict) {
+				if _, err := l.Put(ctx, employee, "e", []byte("v"), t1(), t3(), alice()); !errors.Is(err, ErrConflict) {
 					t.Fatalf("Put = %v; want ErrConflict", err)
 				}
 				if s.attempts != 1 {
@@ -261,7 +261,7 @@ func TestMemStore(t *testing.T) {
 
 	t.Run("given a store being closed", func(t *testing.T) {
 		s := NewMemStore()
-		seedRecords(t, s, []Record{{ID: "r1", Kind: employee, EntityID: "e", TxFrom: t1, Actor: alice}})
+		seedRecords(t, s, []Record{{ID: "r1", Kind: employee, EntityID: "e", TxFrom: t1(), Actor: alice()}})
 		if err := s.Close(); err != nil {
 			t.Fatalf("Close failed: %v", err)
 		}
@@ -271,7 +271,7 @@ func TestMemStore(t *testing.T) {
 				if _, err := s.Apply(ctx, ApplyRequest{Plan: StaticWrite(Write{Insert: []Record{{ID: "r2"}}})}); !errors.Is(err, ErrClosed) {
 					t.Fatalf("Apply = %v; want ErrClosed", err)
 				}
-				if _, err := s.Apply(ctx, ApplyRequest{TxAt: t2, Plan: StaticWrite(Write{Supersede: []RecordID{"r1"}})}); !errors.Is(err, ErrClosed) {
+				if _, err := s.Apply(ctx, ApplyRequest{TxAt: t2(), Plan: StaticWrite(Write{Supersede: []RecordID{"r1"}})}); !errors.Is(err, ErrClosed) {
 					t.Fatalf("Apply = %v; want ErrClosed", err)
 				}
 				if _, err := s.Apply(ctx, ApplyRequest{Plan: StaticWrite(Write{})}); !errors.Is(err, ErrClosed) {
@@ -315,7 +315,7 @@ func TestMemStore(t *testing.T) {
 		s := NewMemStore()
 		t.Run("when it is run", func(t *testing.T) {
 			t.Run("then an inverted valid range is rejected", func(t *testing.T) {
-				_, _, err := s.Query(ctx, Query{Valid: Between(t3, t1)})
+				_, _, err := s.Query(ctx, Query{Valid: Between(t3(), t1())})
 				if !errors.Is(err, ErrInvalidInterval) {
 					t.Fatalf("Query = %v; want ErrInvalidInterval", err)
 				}
@@ -325,7 +325,7 @@ func TestMemStore(t *testing.T) {
 				}
 			})
 			t.Run("then an inverted transaction range is rejected", func(t *testing.T) {
-				_, _, err := s.Query(ctx, Query{Tx: Between(t3, t1)})
+				_, _, err := s.Query(ctx, Query{Tx: Between(t3(), t1())})
 				if !errors.Is(err, ErrInvalidInterval) {
 					t.Fatalf("Query = %v; want ErrInvalidInterval", err)
 				}
@@ -351,9 +351,9 @@ func TestMemStore(t *testing.T) {
 	t.Run("given records across several kinds and actors", func(t *testing.T) {
 		s := NewMemStore()
 		seedRecords(t, s, []Record{
-			{ID: "a", Kind: "employee", EntityID: "e1", TxFrom: t1, ValidFrom: t1, ValidTo: t3, Actor: alice, Intent: IntentAssert},
-			{ID: "b", Kind: "employee", EntityID: "e2", TxFrom: t2, ValidFrom: t2, ValidTo: t4, Actor: bob, Intent: IntentCorrection},
-			{ID: "c", Kind: "invoice", EntityID: "i1", TxFrom: t3, ValidFrom: t3, Actor: alice, Intent: IntentAssert, TxTo: t5},
+			{ID: "a", Kind: "employee", EntityID: "e1", TxFrom: t1(), ValidFrom: t1(), ValidTo: t3(), Actor: alice(), Intent: IntentAssert},
+			{ID: "b", Kind: "employee", EntityID: "e2", TxFrom: t2(), ValidFrom: t2(), ValidTo: t4(), Actor: bob(), Intent: IntentCorrection},
+			{ID: "c", Kind: "invoice", EntityID: "i1", TxFrom: t3(), ValidFrom: t3(), Actor: alice(), Intent: IntentAssert, TxTo: t5()},
 		})
 
 		filters := []struct {
@@ -364,14 +364,14 @@ func TestMemStore(t *testing.T) {
 			{"no filter", Query{}, []RecordID{"a", "b", "c"}},
 			{"by kind", Query{Kind: "employee"}, []RecordID{"a", "b"}},
 			{"by kind and entity", Query{Kind: "employee", EntityID: "e2"}, []RecordID{"b"}},
-			{"by actor", Query{ActorID: alice.ID}, []RecordID{"a", "c"}},
+			{"by actor", Query{ActorID: alice().ID}, []RecordID{"a", "c"}},
 			{"by intent", Query{Intent: IntentCorrection, HasIntent: true}, []RecordID{"b"}},
 			{"current only", Query{CurrentOnly: true}, []RecordID{"a", "b"}},
-			{"by valid instant", Query{ValidAt: t2}, []RecordID{"a", "b"}},
-			{"by transaction instant", Query{TxAt: t2}, []RecordID{"a", "b"}},
-			{"by valid range", Query{Valid: Between(t3, t5)}, []RecordID{"b", "c"}},
-			{"by transaction range", Query{Tx: Between(t0, t2)}, []RecordID{"a"}},
-			{"by kind and actor together", Query{Kind: "employee", ActorID: bob.ID}, []RecordID{"b"}},
+			{"by valid instant", Query{ValidAt: t2()}, []RecordID{"a", "b"}},
+			{"by transaction instant", Query{TxAt: t2()}, []RecordID{"a", "b"}},
+			{"by valid range", Query{Valid: Between(t3(), t5())}, []RecordID{"b", "c"}},
+			{"by transaction range", Query{Tx: Between(t0(), t2())}, []RecordID{"a"}},
+			{"by kind and actor together", Query{Kind: "employee", ActorID: bob().ID}, []RecordID{"b"}},
 			{"matching nothing", Query{Kind: "nonexistent"}, nil},
 		}
 
@@ -404,13 +404,13 @@ func TestMemStore(t *testing.T) {
 		// optional atomic extension to detect, and so no path by which a write
 		// can be split into two calls.
 		var store Store = NewMemStore()
-		l := NewLog(store, WithClock(NewFixedClock(t0)))
+		l := NewLog(store, WithClock(NewFixedClock(t0())))
 
 		t.Run("when writes are made through it", func(t *testing.T) {
-			if _, err := l.Put(ctx, employee, "e", []byte("v1"), t1, time.Time{}, alice); err != nil {
+			if _, err := l.Put(ctx, employee, "e", []byte("v1"), t1(), time.Time{}, alice()); err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
-			if _, err := l.Put(ctx, employee, "e", []byte("v2"), t2, t3, bob); err != nil {
+			if _, err := l.Put(ctx, employee, "e", []byte("v2"), t2(), t3(), bob()); err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
 
@@ -441,10 +441,10 @@ func TestMemStore(t *testing.T) {
 				defer wg.Done()
 				for i := range 50 {
 					id := RecordID(fmt.Sprintf("w%d-%d", w, i))
-					_, err := s.Apply(t.Context(), ApplyRequest{TxAt: t2, Plan: StaticWrite(Write{
+					_, err := s.Apply(t.Context(), ApplyRequest{TxAt: t2(), Plan: StaticWrite(Write{
 						Insert: []Record{{
 							ID: id, Kind: employee, EntityID: fmt.Sprintf("e%d", i%3),
-							Data: []byte("v"), ValidFrom: t1, ValidTo: t3, TxFrom: t1, Actor: alice,
+							Data: []byte("v"), ValidFrom: t1(), ValidTo: t3(), TxFrom: t1(), Actor: alice(),
 						}},
 					})})
 					if err != nil {
@@ -461,7 +461,7 @@ func TestMemStore(t *testing.T) {
 						errCh <- err
 						return
 					}
-					if _, err := s.Get(t.Context(), GetQuery{Kind: employee, EntityID: "e0", ValidAt: t2, TxAt: t1}); err != nil && !errors.Is(err, ErrNotFound) {
+					if _, err := s.Get(t.Context(), GetQuery{Kind: employee, EntityID: "e0", ValidAt: t2(), TxAt: t1()}); err != nil && !errors.Is(err, ErrNotFound) {
 						errCh <- err
 						return
 					}
@@ -534,7 +534,7 @@ func TestStaticWrite(t *testing.T) {
 			Insert:    []Record{{ID: "r2", Kind: employee, EntityID: "e"}},
 		}
 		t.Run("when it is wrapped as a plan", func(t *testing.T) {
-			got, err := StaticWrite(want)([]Record{{ID: "ignored"}}, t2)
+			got, err := StaticWrite(want)([]Record{{ID: "ignored"}}, t2())
 			t.Run("then the current state is ignored and the write comes back unchanged", func(t *testing.T) {
 				if err != nil {
 					t.Fatalf("StaticWrite plan returned %v; want nil", err)
@@ -596,39 +596,39 @@ func TestAsHelpers(t *testing.T) {
 		})
 		t.Run("when ValidAt is used", func(t *testing.T) {
 			t.Run("then only the valid axis is pinned", func(t *testing.T) {
-				a := ValidAt(t2)
-				if !a.ValidAt.Equal(t2) || !a.TxAt.IsZero() || a.IsZero() {
-					t.Fatalf("ValidAt(%s) = %+v", t2, a)
+				a := ValidAt(t2())
+				if !a.ValidAt.Equal(t2()) || !a.TxAt.IsZero() || a.IsZero() {
+					t.Fatalf("ValidAt(%s) = %+v", t2(), a)
 				}
 			})
 		})
 		t.Run("when Believed is used", func(t *testing.T) {
 			t.Run("then only the transaction axis is pinned", func(t *testing.T) {
-				a := Believed(t2)
-				if !a.TxAt.Equal(t2) || !a.ValidAt.IsZero() || a.IsZero() {
-					t.Fatalf("Believed(%s) = %+v; want only TxAt set — it is ValidAt's mirror image", t2, a)
+				a := Believed(t2())
+				if !a.TxAt.Equal(t2()) || !a.ValidAt.IsZero() || a.IsZero() {
+					t.Fatalf("Believed(%s) = %+v; want only TxAt set — it is ValidAt's mirror image", t2(), a)
 				}
 			})
 		})
 		t.Run("when AsOf is used", func(t *testing.T) {
 			t.Run("then both axes are pinned to the same instant", func(t *testing.T) {
-				a := AsOf(t2)
-				if !a.ValidAt.Equal(t2) || !a.TxAt.Equal(t2) {
-					t.Fatalf("AsOf(%s) = %+v", t2, a)
+				a := AsOf(t2())
+				if !a.ValidAt.Equal(t2()) || !a.TxAt.Equal(t2()) {
+					t.Fatalf("AsOf(%s) = %+v", t2(), a)
 				}
 			})
 		})
 		t.Run("when an As is resolved", func(t *testing.T) {
 			t.Run("then unset axes become the given instant", func(t *testing.T) {
-				got := As{}.resolve(t3)
-				if !got.ValidAt.Equal(t3) || !got.TxAt.Equal(t3) {
-					t.Fatalf("resolve = %+v; want both axes at %s", got, t3)
+				got := As{}.resolve(t3())
+				if !got.ValidAt.Equal(t3()) || !got.TxAt.Equal(t3()) {
+					t.Fatalf("resolve = %+v; want both axes at %s", got, t3())
 				}
 			})
 			t.Run("then set axes are normalised to UTC and otherwise left alone", func(t *testing.T) {
 				zone := time.FixedZone("test", 3*3600)
-				got := As{ValidAt: t1.In(zone), TxAt: t2.In(zone)}.resolve(t3)
-				if !got.ValidAt.Equal(t1) || !got.TxAt.Equal(t2) {
+				got := As{ValidAt: t1().In(zone), TxAt: t2().In(zone)}.resolve(t3())
+				if !got.ValidAt.Equal(t1()) || !got.TxAt.Equal(t2()) {
 					t.Fatalf("resolve changed the instants: %+v", got)
 				}
 				if got.ValidAt.Location() != time.UTC || got.TxAt.Location() != time.UTC {
@@ -660,7 +660,7 @@ func TestActorAndRecordHelpers(t *testing.T) {
 	})
 
 	t.Run("given a record", func(t *testing.T) {
-		rec := Record{ID: "r", Data: []byte("abc"), Meta: map[string]string{"k": "v"}, TxFrom: t1}
+		rec := Record{ID: "r", Data: []byte("abc"), Meta: map[string]string{"k": "v"}, TxFrom: t1()}
 
 		t.Run("when it is cloned", func(t *testing.T) {
 			c := rec.Clone()
@@ -690,7 +690,7 @@ func TestActorAndRecordHelpers(t *testing.T) {
 			})
 			t.Run("then a closed transaction interval is not", func(t *testing.T) {
 				closed := rec
-				closed.TxTo = t2
+				closed.TxTo = t2()
 				if closed.IsCurrent() {
 					t.Fatal("a record with a TxTo should not be current")
 				}
@@ -747,8 +747,8 @@ func TestMemStoreConflictLeavesNothingApplied(t *testing.T) {
 		t.Helper()
 		s := NewMemStore()
 		seedRecords(t, s, []Record{
-			{ID: "r1", Kind: employee, EntityID: "e", Data: []byte("v1"), ValidFrom: t1, ValidTo: t2, TxFrom: t1, Actor: alice},
-			{ID: "r2", Kind: employee, EntityID: "e", Data: []byte("v2"), ValidFrom: t2, ValidTo: t3, TxFrom: t1, Actor: alice},
+			{ID: "r1", Kind: employee, EntityID: "e", Data: []byte("v1"), ValidFrom: t1(), ValidTo: t2(), TxFrom: t1(), Actor: alice()},
+			{ID: "r2", Kind: employee, EntityID: "e", Data: []byte("v2"), ValidFrom: t2(), ValidTo: t3(), TxFrom: t1(), Actor: alice()},
 		})
 		return s
 	}
@@ -773,9 +773,9 @@ func TestMemStoreConflictLeavesNothingApplied(t *testing.T) {
 	t.Run("given a split whose last supersession target no longer exists", func(t *testing.T) {
 		s := seed(t)
 		t.Run("when it is applied", func(t *testing.T) {
-			_, err := s.Apply(ctx, ApplyRequest{TxAt: t4, Plan: StaticWrite(Write{
+			_, err := s.Apply(ctx, ApplyRequest{TxAt: t4(), Plan: StaticWrite(Write{
 				Supersede: []RecordID{"r1", "r2", "ghost"},
-				Insert:    []Record{{ID: "r3", Kind: employee, EntityID: "e", ValidFrom: t1, ValidTo: t3, Actor: bob}},
+				Insert:    []Record{{ID: "r3", Kind: employee, EntityID: "e", ValidFrom: t1(), ValidTo: t3(), Actor: bob()}},
 			})})
 			t.Run("then it is a conflict", func(t *testing.T) {
 				if !errors.Is(err, ErrConflict) {
@@ -791,15 +791,15 @@ func TestMemStoreConflictLeavesNothingApplied(t *testing.T) {
 	t.Run("given a split whose last supersession target is already closed", func(t *testing.T) {
 		s := seed(t)
 		seedRecords(t, s, []Record{
-			{ID: "r0", Kind: employee, EntityID: "stale", Data: []byte("old"), ValidFrom: t1, TxFrom: t2, Actor: alice},
+			{ID: "r0", Kind: employee, EntityID: "stale", Data: []byte("old"), ValidFrom: t1(), TxFrom: t2(), Actor: alice()},
 		})
-		if _, err := s.Apply(ctx, ApplyRequest{TxAt: t3, Plan: StaticWrite(Write{Supersede: []RecordID{"r0"}})}); err != nil {
+		if _, err := s.Apply(ctx, ApplyRequest{TxAt: t3(), Plan: StaticWrite(Write{Supersede: []RecordID{"r0"}})}); err != nil {
 			t.Fatalf("closing the stale record failed: %v", err)
 		}
 		t.Run("when it is applied", func(t *testing.T) {
-			_, err := s.Apply(ctx, ApplyRequest{TxAt: t4, Plan: StaticWrite(Write{
+			_, err := s.Apply(ctx, ApplyRequest{TxAt: t4(), Plan: StaticWrite(Write{
 				Supersede: []RecordID{"r1", "r2", "r0"},
-				Insert:    []Record{{ID: "r3", Kind: employee, EntityID: "e", ValidFrom: t1, ValidTo: t3, Actor: bob}},
+				Insert:    []Record{{ID: "r3", Kind: employee, EntityID: "e", ValidFrom: t1(), ValidTo: t3(), Actor: bob()}},
 			})})
 			t.Run("then it is a conflict", func(t *testing.T) {
 				if !errors.Is(err, ErrConflict) {
@@ -832,7 +832,7 @@ func TestMemStoreRefusesAZeroTransactionInstant(t *testing.T) {
 		s := NewMemStore()
 		t.Run("when it is applied", func(t *testing.T) {
 			_, err := s.Apply(ctx, ApplyRequest{Plan: StaticWrite(Write{
-				Insert: []Record{{ID: "r1", Kind: employee, EntityID: "e", ValidFrom: t1, Actor: alice}},
+				Insert: []Record{{ID: "r1", Kind: employee, EntityID: "e", ValidFrom: t1(), Actor: alice()}},
 			})})
 			t.Run("then it is refused with the typed error", func(t *testing.T) {
 				if !errors.Is(err, ErrZeroTxTime) {
@@ -854,7 +854,7 @@ func TestMemStoreRefusesAZeroTransactionInstant(t *testing.T) {
 		// stamp would un-supersede rather than supersede.
 		s := NewMemStore()
 		seedRecords(t, s, []Record{
-			{ID: "r1", Kind: employee, EntityID: "e", Data: []byte("v"), ValidFrom: t1, TxFrom: t1, Actor: alice},
+			{ID: "r1", Kind: employee, EntityID: "e", Data: []byte("v"), ValidFrom: t1(), TxFrom: t1(), Actor: alice()},
 		})
 		t.Run("when the inner supersession runs", func(t *testing.T) {
 			s.mu.Lock()
