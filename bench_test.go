@@ -6,7 +6,6 @@ import (
 	"time"
 )
 
-
 func benchActor() Actor { return Actor{ID: "bench", Type: "service"} }
 
 // BenchmarkPutNoOverlap is the baseline: each write lands in fresh valid time

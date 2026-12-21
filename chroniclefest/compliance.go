@@ -45,7 +45,7 @@ func RunKeyring(t *testing.T, newKeyring KeyringFactory) {
 // RunKeyringT is [RunKeyring] for a harness that is not a Go test.
 func RunKeyringT(t T, newKeyring KeyringFactory) {
 	t.Helper()
-	runKeyring(t, newKeyring)
+	keyringContract(t, newKeyring)
 }
 
 // asDeleter asserts the capability under test, loudly.
@@ -69,21 +69,20 @@ func asHoldStore(t T, s chronicle.Store) chronicle.HoldStore {
 }
 
 // seedSupersededPair writes one entity with a superseded generation and a
-// current one, and returns both transaction instants.
-func seedSupersededPair(t T, s chronicle.Store, entityID string) (tx1, tx2 time.Time) {
+// current one.
+func seedSupersededPair(t T, s chronicle.Store, entityID string) {
 	t.Helper()
-	tx1 = apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
+	tx1 := apply(t, s, chronicle.ApplyRequest{TxAt: jan(), Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
 		ID: chronicle.RecordID("old-" + entityID), Kind: employee, EntityID: entityID,
 		Data: []byte("v1"), ValidFrom: feb(), Actor: alice(),
 	}}})})
-	tx2 = apply(t, s, chronicle.ApplyRequest{TxAt: tx1.Add(time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
+	apply(t, s, chronicle.ApplyRequest{TxAt: tx1.Add(time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
 		Supersede: []chronicle.RecordID{chronicle.RecordID("old-" + entityID)},
 		Insert: []chronicle.Record{{
 			ID: chronicle.RecordID("cur-" + entityID), Kind: employee, EntityID: entityID,
 			Data: []byte("v2"), ValidFrom: feb(), Actor: alice(),
 		}},
 	})})
-	return tx1, tx2
 }
 
 // ---------------------------------------------------------------------------
@@ -376,7 +375,7 @@ func runHolds(t T, newStore Factory) {
 // keyrings
 // ---------------------------------------------------------------------------
 
-func runKeyring(t T, newKeyring KeyringFactory) {
+func keyringContract(t T, newKeyring KeyringFactory) {
 	ctx := t.Context()
 
 	t.Run("given a fresh keyring", func(t T) {

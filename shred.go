@@ -82,13 +82,13 @@ type MemKeyring struct {
 	destroyed map[string]struct{}
 }
 
-// NewMemKeyring returns an empty in-memory keyring.
 // The errors the keyring and the sealing code return for malformed input.
 var (
 	errEmptySubject   = errors.New("subject is empty")
 	errSealedTooShort = errors.New("chronicle: open: sealed data shorter than a nonce and tag")
 )
 
+// NewMemKeyring returns an empty in-memory keyring.
 func NewMemKeyring() *MemKeyring {
 	return &MemKeyring{
 		keys:      make(map[string][]byte),

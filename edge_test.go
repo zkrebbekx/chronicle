@@ -29,7 +29,10 @@ type nullCodec struct{}
 
 func (nullCodec) Name() string { return "null" }
 
-func (nullCodec) Decode([]byte) (map[string]any, error) { return nil, nil }
+// Decode decodes everything to nothing, which is the case under test.
+func (nullCodec) Decode([]byte) (map[string]any, error) {
+	return nil, nil //nolint:nilnil // see above.
+}
 
 // stubStore is a store that answers however a test needs it to. It exists to
 // drive the log's error paths, which no correct store reaches.

@@ -50,11 +50,12 @@ func assertRevision(t *testing.T, got FieldRevision, path string, from, to Field
 	}
 }
 
-func fieldHistory(t *testing.T, l *Log, id, path string, as As, opts ...FieldHistoryOption) []FieldRevision {
+// fieldHistory returns the history of path on entity e.
+func fieldHistory(t *testing.T, l *Log, path string, as As, opts ...FieldHistoryOption) []FieldRevision {
 	t.Helper()
-	revs, err := l.FieldHistory(t.Context(), employee, id, path, as, opts...)
+	revs, err := l.FieldHistory(t.Context(), employee, "e", path, as, opts...)
 	if err != nil {
-		t.Fatalf("FieldHistory(%s, %q) failed: %v", id, path, err)
+		t.Fatalf("FieldHistory(e, %q) failed: %v", path, err)
 	}
 	return revs
 }
@@ -77,7 +78,7 @@ func TestFieldHistoryRetroactiveCorrection(t *testing.T) {
 		corrected := mustCorrect(t, l, "e", `{"salary":120}`, t2(), t4())
 
 		t.Run("when the salary field is walked at the fixed valid point", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: midMarch()})
 
 			t.Run("then it returns exactly two revisions", func(t *testing.T) {
 				if len(revs) != 2 {
@@ -103,7 +104,7 @@ func TestFieldHistoryRetroactiveCorrection(t *testing.T) {
 		})
 
 		t.Run("when the descending option is given", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch()}, FieldHistoryDescending())
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: midMarch()}, FieldHistoryDescending())
 			t.Run("then the correction comes first but still reads from 100 to 120", func(t *testing.T) {
 				if len(revs) != 2 {
 					t.Fatalf("revisions = %d; want 2", len(revs))
@@ -128,7 +129,7 @@ func TestFieldHistoryIsolatesTheField(t *testing.T) {
 		corrected := mustCorrect(t, l, "e", `{"salary":100,"title":"staff engineer"}`, t2(), t4())
 
 		t.Run("when the salary field is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: midMarch()})
 			t.Run("then only the original assertion shows, the title change does not", func(t *testing.T) {
 				if len(revs) != 1 {
 					t.Fatalf("salary revisions = %d; want 1 (the title change is not a salary change): %+v", len(revs), revs)
@@ -138,7 +139,7 @@ func TestFieldHistoryIsolatesTheField(t *testing.T) {
 		})
 
 		t.Run("when the title field is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/title", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/title", As{ValidAt: midMarch()})
 			t.Run("then both the assertion and the correction show", func(t *testing.T) {
 				if len(revs) != 2 {
 					t.Fatalf("title revisions = %d; want 2", len(revs))
@@ -163,7 +164,7 @@ func TestFieldHistoryNestedPath(t *testing.T) {
 		mustCorrect(t, l, "e", `{"address":{"city":"Boston","zip":"10001"}}`, t2(), t4())
 
 		t.Run("when /address/city is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/address/city", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/address/city", As{ValidAt: midMarch()})
 			t.Run("then the city shows two revisions", func(t *testing.T) {
 				if len(revs) != 2 {
 					t.Fatalf("city revisions = %d; want 2", len(revs))
@@ -174,7 +175,7 @@ func TestFieldHistoryNestedPath(t *testing.T) {
 			})
 		})
 		t.Run("when /address/zip is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/address/zip", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/address/zip", As{ValidAt: midMarch()})
 			t.Run("then the zip shows only its first appearance", func(t *testing.T) {
 				if len(revs) != 1 {
 					t.Fatalf("zip revisions = %d; want 1 (the zip did not change): %+v", len(revs), revs)
@@ -183,7 +184,7 @@ func TestFieldHistoryNestedPath(t *testing.T) {
 			})
 		})
 		t.Run("when the whole address object is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/address", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/address", As{ValidAt: midMarch()})
 			t.Run("then the subtree change is one revision at the node", func(t *testing.T) {
 				if len(revs) != 2 {
 					t.Fatalf("address revisions = %d; want 2", len(revs))
@@ -208,7 +209,7 @@ func TestFieldHistoryAbsentVersusNull(t *testing.T) {
 		mustCorrect(t, l, "e", `{"title":"x"}`, t2(), t4()) // salary dropped entirely
 
 		t.Run("when the salary field is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: midMarch()})
 			t.Run("then there are three revisions: appear, null, absent", func(t *testing.T) {
 				if len(revs) != 3 {
 					t.Fatalf("revisions = %d; want 3: %+v", len(revs), revs)
@@ -246,7 +247,7 @@ func TestFieldHistoryPresentToAbsentViaTombstone(t *testing.T) {
 		tomb := mustCorrect(t, l, "e", `null`, t2(), t4()) // JSON null body: a usable tombstone
 
 		t.Run("when the salary field is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: midMarch()})
 			t.Run("then it appears then goes absent", func(t *testing.T) {
 				if len(revs) != 2 {
 					t.Fatalf("revisions = %d; want 2", len(revs))
@@ -279,7 +280,7 @@ func TestFieldHistoryCoverageDoesNotLapseOnBoundedWrite(t *testing.T) {
 		mustCorrect(t, l, "e", `{"salary":200}`, t2(), t2().Add(time.Hour)) // [March 1, March 1+1h)
 
 		t.Run("when the salary field is walked at a point past the new write's end", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: midMarch()})
 			t.Run("then the field never goes absent — the remainder preserves the old value", func(t *testing.T) {
 				if len(revs) != 1 {
 					t.Fatalf("revisions = %d; want 1 (coverage never lapses at the point): %+v", len(revs), revs)
@@ -312,7 +313,7 @@ func TestFieldHistoryNumberNotation(t *testing.T) {
 		mustCorrect(t, l, "e", `{"salary":1e2}`, t2(), t4()) // still 100
 
 		t.Run("when the salary field is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: midMarch()})
 			t.Run("then only the first appearance is a revision, notation is not a change", func(t *testing.T) {
 				if len(revs) != 1 {
 					t.Fatalf("revisions = %d; want 1 (100, 100.0 and 1e2 are one number): %+v", len(revs), revs)
@@ -336,7 +337,7 @@ func TestFieldHistoryArrayIndex(t *testing.T) {
 		mustCorrect(t, l, "e", `{"tags":["a","c"]}`, t2(), t4())
 
 		t.Run("when /tags/1 is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/tags/1", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/tags/1", As{ValidAt: midMarch()})
 			t.Run("then it shows appearance then b to c", func(t *testing.T) {
 				if len(revs) != 2 {
 					t.Fatalf("revisions = %d; want 2", len(revs))
@@ -347,7 +348,7 @@ func TestFieldHistoryArrayIndex(t *testing.T) {
 			})
 		})
 		t.Run("when /tags/0 is walked (unchanged element)", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/tags/0", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/tags/0", As{ValidAt: midMarch()})
 			t.Run("then only its first appearance shows", func(t *testing.T) {
 				if len(revs) != 1 {
 					t.Fatalf("revisions = %d; want 1", len(revs))
@@ -355,7 +356,7 @@ func TestFieldHistoryArrayIndex(t *testing.T) {
 			})
 		})
 		t.Run("when an out-of-range index is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/tags/9", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/tags/9", As{ValidAt: midMarch()})
 			t.Run("then the result is empty, not an error", func(t *testing.T) {
 				if len(revs) != 0 {
 					t.Fatalf("revisions = %d; want 0 for an out-of-range index", len(revs))
@@ -378,7 +379,7 @@ func TestFieldHistoryPointerEscaping(t *testing.T) {
 		mustCorrect(t, l, "e", `{"a/b":9,"c~d":2}`, t2(), t4())
 
 		t.Run("when the escaped slash key is walked as a~1b", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/a~1b", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/a~1b", As{ValidAt: midMarch()})
 			t.Run("then the slash key resolves and shows two revisions", func(t *testing.T) {
 				if len(revs) != 2 {
 					t.Fatalf("revisions = %d; want 2 for /a~1b", len(revs))
@@ -386,7 +387,7 @@ func TestFieldHistoryPointerEscaping(t *testing.T) {
 			})
 		})
 		t.Run("when the escaped tilde key is walked as c~0d", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/c~0d", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/c~0d", As{ValidAt: midMarch()})
 			t.Run("then it resolves and shows only its first appearance (unchanged)", func(t *testing.T) {
 				if len(revs) != 1 {
 					t.Fatalf("revisions = %d; want 1 for /c~0d", len(revs))
@@ -403,7 +404,7 @@ func TestFieldHistoryPointerEscaping(t *testing.T) {
 		mustCorrect(t, l, "e", `{"a":2}`, t2(), t4())
 
 		t.Run("when the empty path is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "", As{ValidAt: midMarch()})
 			t.Run("then the whole document counts as the field, two revisions", func(t *testing.T) {
 				if len(revs) != 2 {
 					t.Fatalf("revisions = %d; want 2 for the whole-document path", len(revs))
@@ -428,7 +429,7 @@ func TestFieldHistoryEdges(t *testing.T) {
 		clock.Set(t0())
 		mustPut(t, l, "e", `{"salary":100}`, t2(), t4())
 		t.Run("when a never-present path is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/bonus", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/bonus", As{ValidAt: midMarch()})
 			t.Run("then the result is empty, not an error", func(t *testing.T) {
 				if len(revs) != 0 {
 					t.Fatalf("revisions = %d; want 0", len(revs))
@@ -553,7 +554,7 @@ func TestFieldHistoryFixesValidPoint(t *testing.T) {
 		mustPut(t, l, "e", `{"salary":900}`, t4(), t5()) // [May, June), disjoint
 
 		t.Run("when the field is walked at a point in the first interval", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: t2().Add(24 * time.Hour)})
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: t2().Add(24 * time.Hour)})
 			t.Run("then only the belief covering that point shows", func(t *testing.T) {
 				if len(revs) != 1 || !revs[0].To.equal(present(num("100"))) {
 					t.Fatalf("revisions = %+v; want just 100 at the first interval", revs)
@@ -561,7 +562,7 @@ func TestFieldHistoryFixesValidPoint(t *testing.T) {
 			})
 		})
 		t.Run("when the field is walked at a point in the second interval", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: t4().Add(24 * time.Hour)})
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: t4().Add(24 * time.Hour)})
 			t.Run("then only the other belief shows", func(t *testing.T) {
 				if len(revs) != 1 || !revs[0].To.equal(present(num("900"))) {
 					t.Fatalf("revisions = %+v; want just 900 at the second interval", revs)
@@ -580,8 +581,8 @@ func TestFieldHistoryFixesValidPoint(t *testing.T) {
 		t.Run("when a field history is asked with a bounded as.TxAt", func(t *testing.T) {
 			// as.TxAt is ignored — the whole transaction axis is walked — so the
 			// result is the same as with TxAt unset.
-			withTx := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch(), TxAt: t0()})
-			without := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch()})
+			withTx := fieldHistory(t, l, "/salary", As{ValidAt: midMarch(), TxAt: t0()})
+			without := fieldHistory(t, l, "/salary", As{ValidAt: midMarch()})
 			t.Run("then it is ignored: the whole transaction axis is walked either way", func(t *testing.T) {
 				if len(withTx) != len(without) || len(withTx) != 2 {
 					t.Fatalf("with TxAt = %d revisions, without = %d; want 2 each (TxAt ignored)", len(withTx), len(without))
@@ -596,7 +597,7 @@ func TestFieldHistoryFixesValidPoint(t *testing.T) {
 		// A belief covering all of valid time, so "now" falls inside it.
 		mustPut(t, l, "e", `{"salary":100}`, time.Time{}, time.Time{})
 		t.Run("when the field is walked with the zero As", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", Now())
+			revs := fieldHistory(t, l, "/salary", Now())
 			t.Run("then the valid point defaults to now and the field is found", func(t *testing.T) {
 				if len(revs) != 1 {
 					t.Fatalf("revisions = %d; want 1 with the default now valid point", len(revs))
@@ -620,7 +621,7 @@ func TestFieldHistoryDeepHistoryPaginates(t *testing.T) {
 		}
 
 		t.Run("when the field is walked", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/salary", As{ValidAt: midMarch()})
 			t.Run("then every distinct value is one revision, none dropped at a page boundary", func(t *testing.T) {
 				if len(revs) != n {
 					t.Fatalf("revisions = %d; want %d — a page boundary dropped or repeated a step", len(revs), n)
@@ -674,7 +675,7 @@ func TestFieldHistoryDescendThroughScalar(t *testing.T) {
 		clock.Set(t0())
 		mustPut(t, l, "e", `{"salary":100}`, t2(), t4())
 		t.Run("when a path tries to descend into it", func(t *testing.T) {
-			revs := fieldHistory(t, l, "e", "/salary/deep", As{ValidAt: midMarch()})
+			revs := fieldHistory(t, l, "/salary/deep", As{ValidAt: midMarch()})
 			t.Run("then the result is empty, not an error", func(t *testing.T) {
 				if len(revs) != 0 {
 					t.Fatalf("revisions = %d; want 0 for a path through a scalar", len(revs))

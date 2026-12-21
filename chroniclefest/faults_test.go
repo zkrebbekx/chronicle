@@ -12,6 +12,12 @@ import (
 	"github.com/zkrebbekx/chronicle/chroniclefest"
 )
 
+// The errors the fake stores in this file return.
+var (
+	errNotOpen      = errors.New("is not open for supersession")
+	errDuplicateKey = errors.New("duplicate key")
+)
+
 // This file holds deliberately broken stores, one fault each, and nothing else.
 // [TestSuiteCatchesFaults] runs the conformance suite against every one of them
 // and asserts that the suite fails on the check that names the fault.
@@ -387,7 +393,7 @@ type skipsValidation struct{ base }
 
 func (s *skipsValidation) Query(ctx context.Context, q chronicle.Query) ([]chronicle.Record, chronicle.Cursor, error) {
 	if err := q.Validate(); err != nil {
-		return nil, chronicle.NoCursor, nil
+		return nil, chronicle.NoCursor, nil //nolint:nilerr // dropping the error is the fault under test.
 	}
 	return s.inner().Query(ctx, q)
 }
@@ -502,7 +508,7 @@ func (s *strictSupersede) Apply(ctx context.Context, req chronicle.ApplyRequest)
 		if len(w.Insert) == 0 {
 			for _, id := range w.Supersede {
 				if !live[id] {
-					return w, fmt.Errorf("chroniclefest: %s is not open for supersession", id)
+					return w, fmt.Errorf("chroniclefest: %s %w", id, errNotOpen)
 				}
 			}
 		}
@@ -532,7 +538,7 @@ func (s *rejectsDuplicateIDs) Apply(ctx context.Context, req chronicle.ApplyRequ
 		for i := range w.Insert {
 			r := &w.Insert[i]
 			if seen[r.ID] {
-				return w, fmt.Errorf("chroniclefest: duplicate key %s", r.ID)
+				return w, fmt.Errorf("chroniclefest: %w %s", errDuplicateKey, r.ID)
 			}
 		}
 		return w, nil
@@ -677,15 +683,6 @@ func (s *honoursIncomingTxFrom) Apply(ctx context.Context, req chronicle.ApplyRe
 	}))
 }
 
-func (s *honoursIncomingTxFrom) rewrite(r chronicle.Record) chronicle.Record {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if claimed, ok := s.claims[r.ID]; ok {
-		r.TxFrom = claimed
-	}
-	return r
-}
-
 func (s *honoursIncomingTxFrom) Get(ctx context.Context, q chronicle.GetQuery) (*chronicle.Record, error) {
 	rec, err := s.inner().Get(ctx, q)
 	if err != nil {
@@ -704,6 +701,15 @@ func (s *honoursIncomingTxFrom) Query(ctx context.Context, q chronicle.Query) ([
 		recs[i] = s.rewrite(recs[i])
 	}
 	return recs, cursor, nil
+}
+
+func (s *honoursIncomingTxFrom) rewrite(r chronicle.Record) chronicle.Record {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if claimed, ok := s.claims[r.ID]; ok {
+		r.TxFrom = claimed
+	}
+	return r
 }
 
 // truncatesValidToTheDay keeps valid times only to the day, which the suite's

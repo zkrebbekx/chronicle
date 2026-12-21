@@ -54,15 +54,17 @@ func newChainedLog(t *testing.T) (*Log, *MemStore, *FixedClock) {
 	return newTestLog(t, WithChaining())
 }
 
-func putAt(t *testing.T, l *Log, clock *FixedClock, id, data string, from, to time.Time) Result {
+// putAt advances the clock a second and writes data to entity e1.
+func putAt(t *testing.T, l *Log, clock *FixedClock, data string, from, to time.Time) Result {
 	t.Helper()
 	clock.Advance(time.Second)
-	return mustPut(t, l, id, data, from, to)
+	return mustPut(t, l, "e1", data, from, to)
 }
 
-func verify(t *testing.T, s Store, entityID string) VerifyReport {
+// verify verifies the chain of entity e1.
+func verify(t *testing.T, s Store) VerifyReport {
 	t.Helper()
-	rep, err := NewLog(s).Verify(t.Context(), employee, entityID)
+	rep, err := NewLog(s).Verify(t.Context(), employee, "e1")
 	if err != nil {
 		t.Fatalf("Verify failed: %v", err)
 	}
@@ -74,12 +76,12 @@ func TestChainVerify(t *testing.T) {
 
 	t.Run("given an entity written under chaining", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t2())
-		putAt(t, l, clock, "e1", `{"v":2}`, t2(), t3())
-		putAt(t, l, clock, "e1", `{"v":3}`, t1(), t3())
+		putAt(t, l, clock, `{"v":1}`, t1(), t2())
+		putAt(t, l, clock, `{"v":2}`, t2(), t3())
+		putAt(t, l, clock, `{"v":3}`, t1(), t3())
 
 		t.Run("when it is verified", func(t *testing.T) {
-			rep := verify(t, store, "e1")
+			rep := verify(t, store)
 			t.Run("then the chain is intact and covers every record", func(t *testing.T) {
 				if !rep.Intact() {
 					t.Fatalf("divergence = %+v; want an intact chain", rep.Divergence)
@@ -115,7 +117,7 @@ func TestChainVerify(t *testing.T) {
 				t.Fatalf("Put failed: %v", err)
 			}
 			t.Run("then the chain is continuous across writers", func(t *testing.T) {
-				if rep := verify(t, store, "e1"); !rep.Intact() {
+				if rep := verify(t, store); !rep.Intact() {
 					t.Fatalf("divergence = %+v; a new chained writer must extend the chain, not fork it", rep.Divergence)
 				}
 			})
@@ -124,8 +126,8 @@ func TestChainVerify(t *testing.T) {
 
 	t.Run("given a split that produced remainders", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t5())
-		res := putAt(t, l, clock, "e1", `{"v":2}`, t2(), t3())
+		putAt(t, l, clock, `{"v":1}`, t1(), t5())
+		res := putAt(t, l, clock, `{"v":2}`, t2(), t3())
 
 		t.Run("when the write is examined", func(t *testing.T) {
 			t.Run("then the remainders are chained too, with fresh links", func(t *testing.T) {
@@ -146,7 +148,7 @@ func TestChainVerify(t *testing.T) {
 				}
 			})
 			t.Run("then the chain verifies through the split", func(t *testing.T) {
-				if rep := verify(t, store, "e1"); !rep.Intact() {
+				if rep := verify(t, store); !rep.Intact() {
 					t.Fatalf("divergence = %+v", rep.Divergence)
 				}
 			})
@@ -163,7 +165,7 @@ func TestChainVerify(t *testing.T) {
 
 		t.Run("when it is verified", func(t *testing.T) {
 			t.Run("then the chain still adds up", func(t *testing.T) {
-				if rep := verify(t, store, "e1"); !rep.Intact() {
+				if rep := verify(t, store); !rep.Intact() {
 					t.Fatalf("divergence = %+v; canonicalization must survive instants that "+
 						"collide at microsecond resolution", rep.Divergence)
 				}
@@ -173,7 +175,7 @@ func TestChainVerify(t *testing.T) {
 
 	t.Run("given an entity with no chain", func(t *testing.T) {
 		l, store, clock := newTestLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t2())
+		putAt(t, l, clock, `{"v":1}`, t1(), t2())
 
 		t.Run("when it is verified", func(t *testing.T) {
 			_, err := NewLog(store).Verify(ctx, employee, "e1")
@@ -208,7 +210,7 @@ func TestChainVerify(t *testing.T) {
 		}
 
 		t.Run("when it is verified", func(t *testing.T) {
-			rep := verify(t, store, "e1")
+			rep := verify(t, store)
 			t.Run("then the chain is intact and the prefix is counted, not hidden", func(t *testing.T) {
 				if !rep.Intact() {
 					t.Fatalf("divergence = %+v", rep.Divergence)
@@ -224,7 +226,7 @@ func TestChainVerify(t *testing.T) {
 			if _, err := plain.Put(ctx, employee, "e1", []byte(`{"v":3}`), t3(), t4(), bob()); err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
-			rep := verify(t, store, "e1")
+			rep := verify(t, store)
 			t.Run("then it reads as an insertion and fails verification", func(t *testing.T) {
 				if rep.Intact() {
 					t.Fatal("an out-of-band write after the chain began must not verify")
@@ -238,7 +240,7 @@ func TestChainVerify(t *testing.T) {
 
 	t.Run("given a store whose tombstones are unreadable", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t2())
+		putAt(t, l, clock, `{"v":1}`, t1(), t2())
 		t.Run("when it is verified", func(t *testing.T) {
 			t.Run("then the failure surfaces rather than verifying a partial chain", func(t *testing.T) {
 				if _, err := NewLog(&failTombstones{store}).Verify(ctx, employee, "e1"); err == nil {
@@ -271,9 +273,9 @@ func TestChainTamperDetection(t *testing.T) {
 	seed := func(t *testing.T) (*MemStore, []Record) {
 		t.Helper()
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t4())
-		putAt(t, l, clock, "e1", `{"v":2}`, t2(), t3())
-		putAt(t, l, clock, "e1", `{"v":3}`, t3(), t5())
+		putAt(t, l, clock, `{"v":1}`, t1(), t4())
+		putAt(t, l, clock, `{"v":2}`, t2(), t3())
+		putAt(t, l, clock, `{"v":3}`, t3(), t5())
 		recs, err := l.History(t.Context(), employee, "e1")
 		if err != nil {
 			t.Fatalf("History failed: %v", err)
@@ -345,7 +347,7 @@ func TestChainTamperDetection(t *testing.T) {
 						tc.tamper(r)
 					}
 				}}
-				rep := verify(t, tampered, "e1")
+				rep := verify(t, tampered)
 				t.Run("then verification fails", func(t *testing.T) {
 					if rep.Intact() {
 						t.Fatal("the tampered chain verified")
@@ -377,7 +379,7 @@ func TestChainTamperDetection(t *testing.T) {
 			}
 		}}
 		t.Run("when it is verified", func(t *testing.T) {
-			rep := verify(t, tampered, "e1")
+			rep := verify(t, tampered)
 			t.Run("then the supersession instant is caught against later writes", func(t *testing.T) {
 				if rep.Intact() {
 					t.Fatal("a shifted TxTo verified; the hash cannot cover TxTo, so the " +
@@ -398,7 +400,7 @@ func TestChainTamperDetection(t *testing.T) {
 			t.Fatalf("Delete failed: %v", err)
 		}
 		t.Run("when it is verified through a store that kept no tombstone", func(t *testing.T) {
-			rep := verify(t, &hideTombstones{store}, "e1")
+			rep := verify(t, &hideTombstones{store})
 			t.Run("then the gap is a divergence, not a silent skip", func(t *testing.T) {
 				if rep.Intact() {
 					t.Fatal("a tombstone-free gap verified; deletion without a retained " +
@@ -407,7 +409,7 @@ func TestChainTamperDetection(t *testing.T) {
 			})
 		})
 		t.Run("when it is verified with the tombstone in place", func(t *testing.T) {
-			rep := verify(t, store, "e1")
+			rep := verify(t, store)
 			t.Run("then the chain passes over the gap and reports it", func(t *testing.T) {
 				if !rep.Intact() {
 					t.Fatalf("divergence = %+v", rep.Divergence)
@@ -434,7 +436,7 @@ func TestChainTamperDetection(t *testing.T) {
 		}
 		store.mu.Unlock()
 		t.Run("when it is verified", func(t *testing.T) {
-			rep := verify(t, store, "e1")
+			rep := verify(t, store)
 			t.Run("then the unusable tombstone is a divergence", func(t *testing.T) {
 				if rep.Intact() || !strings.Contains(rep.Divergence.Reason, "no usable chain hash") {
 					t.Fatalf("report = %+v; want the tombstone divergence", rep.Divergence)
@@ -452,10 +454,10 @@ func TestChainSurvivesRetention(t *testing.T) {
 
 	t.Run("given a chained entity whose middle history was retention-deleted", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)
-		putAt(t, l, clock, "e1", `{"v":1}`, t1(), t2())
-		putAt(t, l, clock, "e1", `{"v":2}`, t2(), t3())
-		putAt(t, l, clock, "e1", `{"v":3}`, t1(), t3()) // supersedes both
-		putAt(t, l, clock, "e1", `{"v":4}`, t2(), t4()) // splits v3
+		putAt(t, l, clock, `{"v":1}`, t1(), t2())
+		putAt(t, l, clock, `{"v":2}`, t2(), t3())
+		putAt(t, l, clock, `{"v":3}`, t1(), t3()) // supersedes both
+		putAt(t, l, clock, `{"v":4}`, t2(), t4()) // splits v3
 
 		// Destroy every superseded record, as a retention sweep would.
 		recs, err := l.History(ctx, employee, "e1")
@@ -476,7 +478,7 @@ func TestChainSurvivesRetention(t *testing.T) {
 		}
 
 		t.Run("when the chain is verified across the gap", func(t *testing.T) {
-			rep := verify(t, store, "e1")
+			rep := verify(t, store)
 			t.Run("then it passes, and the report names the gap's size", func(t *testing.T) {
 				if !rep.Intact() {
 					t.Fatalf("divergence = %+v; tombstones must carry the chain across "+
@@ -502,7 +504,7 @@ func TestChainSurvivesRetention(t *testing.T) {
 					r.Data = []byte(`{"v":"forged"}`)
 				}
 			}}
-			rep := verify(t, tampered, "e1")
+			rep := verify(t, tampered)
 			t.Run("then verification fails naming exactly that record", func(t *testing.T) {
 				if rep.Intact() {
 					t.Fatal("the tampered survivor verified")

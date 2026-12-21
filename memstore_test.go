@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -420,12 +421,16 @@ func TestMemStore(t *testing.T) {
 					"[2026-03-01T00:00:00Z, 2026-04-01T00:00:00Z)=v2",
 					"[2026-04-01T00:00:00Z, ∞)=v1",
 				}
-				if got := currentSegments(t, l, "e"); !equalStrings(got, want) {
+				if got := currentSegments(t, l, "e"); !slices.Equal(got, want) {
 					t.Fatalf("tiling:\n got %v\nwant %v", got, want)
 				}
 			})
 			t.Run("then every invariant still holds", func(t *testing.T) {
-				assertInvariants(t, store.(*MemStore))
+				ms, ok := store.(*MemStore)
+				if !ok {
+					t.Fatalf("store is a %T; want *MemStore", store)
+				}
+				assertInvariants(t, ms)
 			})
 		})
 	})

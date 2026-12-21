@@ -67,7 +67,7 @@ type T interface {
 	Name() string
 	// Cleanup registers a function to run when the test and its subtests
 	// finish.
-	Cleanup(func())
+	Cleanup(f func())
 	// Errorf reports a failure and continues.
 	Errorf(format string, args ...any)
 	// Fatal reports a failure and does not return.
@@ -86,11 +86,15 @@ type T interface {
 // Wrap adapts a *testing.T to [T]. The only thing needing adaptation is Run,
 // whose function parameter has to take the interface rather than the concrete
 // type.
-func Wrap(t *testing.T) T { return goT{t} }
+func Wrap(t *testing.T) T {
+	t.Helper()
+	return goT{t}
+}
 
 type goT struct{ *testing.T }
 
 func (t goT) Run(name string, f func(T)) bool {
+	t.Helper()
 	return t.T.Run(name, func(sub *testing.T) { f(goT{sub}) })
 }
 
@@ -141,40 +145,40 @@ func Run(t *testing.T, newStore Factory) {
 // Query do, with no bitemporal reasoning layered on top.
 func RunStore(t *testing.T, newStore Factory) {
 	t.Helper()
-	runStore(Wrap(t), newStore)
+	storeContract(Wrap(t), newStore)
 }
 
 // RunLog executes only the half that drives a [chronicle.Log] over the store,
 // checking that the bitemporal engine gets the answers it expects back.
 func RunLog(t *testing.T, newStore Factory) {
 	t.Helper()
-	runLog(Wrap(t), newStore)
+	logContract(Wrap(t), newStore)
 }
 
 // RunT is [Run] for a harness that is not a Go test.
 func RunT(t T, newStore Factory) {
 	t.Helper()
-	t.Run("store contract", func(t T) { runStore(t, newStore) })
-	t.Run("log contract", func(t T) { runLog(t, newStore) })
+	t.Run("store contract", func(t T) { storeContract(t, newStore) })
+	t.Run("log contract", func(t T) { logContract(t, newStore) })
 }
 
 // RunStoreT is [RunStore] for a harness that is not a Go test.
 func RunStoreT(t T, newStore Factory) {
 	t.Helper()
-	runStore(t, newStore)
+	storeContract(t, newStore)
 }
 
 // RunLogT is [RunLog] for a harness that is not a Go test.
 func RunLogT(t T, newStore Factory) {
 	t.Helper()
-	runLog(t, newStore)
+	logContract(t, newStore)
 }
 
 // ---------------------------------------------------------------------------
 // store-level contract
 // ---------------------------------------------------------------------------
 
-func runStore(t T, newStore Factory) {
+func storeContract(t T, newStore Factory) {
 	t.Run("given an empty store", func(t T) {
 		ctx := t.Context()
 		s := newStore(t)
@@ -741,14 +745,15 @@ func runPagination(t T, newStore Factory) {
 			}
 
 			t.Run("when scanned "+dir+" without a limit", func(t T) {
-				full := queryAll(t, s, chronicle.Query{Descending: desc})
+				scan := chronicle.Query{Descending: desc}
+				full := queryAll(t, s, scan)
 				t.Run("then every record is returned once", func(t T) {
 					if len(full) != 17 {
 						t.Fatalf("got %d records; want 17", len(full))
 					}
 				})
 				t.Run("then the order is total and strictly monotonic", func(t T) {
-					assertOrdered(t, full, desc)
+					assertOrdered(t, full, scan)
 				})
 
 				for _, limit := range []int{1, 2, 5, 16, 17, 18} {
@@ -904,7 +909,7 @@ func runQueryValidation(t T, newStore Factory) {
 // log-level contract
 // ---------------------------------------------------------------------------
 
-func runLog(t T, newStore Factory) {
+func logContract(t T, newStore Factory) {
 	t.Run("given a log over the store", func(t T) {
 		ctx := t.Context()
 
@@ -1357,13 +1362,13 @@ func assertIDs(t T, got []chronicle.Record, want []chronicle.RecordID) {
 
 // assertOrdered checks chronicle's total order — transaction start, then valid
 // start, then record ID — and that no two records compare equal, which is what
-// makes keyset pagination exact.
-func assertOrdered(t T, recs []chronicle.Record, descending bool) {
+// makes keyset pagination exact. The order runs in q's direction.
+func assertOrdered(t T, recs []chronicle.Record, q chronicle.Query) {
 	t.Helper()
 	for i := 1; i < len(recs); i++ {
 		prev, cur := recs[i-1], recs[i]
 		c := compare(prev, cur)
-		if descending {
+		if q.Descending {
 			c = -c
 		}
 		if c >= 0 {

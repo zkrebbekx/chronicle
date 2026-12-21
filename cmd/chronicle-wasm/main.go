@@ -43,6 +43,7 @@ const (
 	keyPath    = "path"
 	keyClock   = "clock"
 	keyCode    = "code"
+	keyError   = "error"
 )
 
 // The errors the handlers return for bad input.
@@ -106,7 +107,7 @@ func register(ctx context.Context, obj map[string]any, name string, fn func(cont
 	obj[name] = js.FuncOf(func(_ js.Value, args []js.Value) (result any) {
 		defer func() {
 			if r := recover(); r != nil {
-				result = toJS(map[string]any{"error": fmt.Sprintf("panic: %v", r), keyCode: "panic"})
+				result = toJS(map[string]any{keyError: fmt.Sprintf("panic: %v", r), keyCode: "panic"})
 			}
 		}()
 		in := input(args)
@@ -132,10 +133,8 @@ func input(args []js.Value) []byte {
 	case js.TypeUndefined, js.TypeNull:
 		return []byte("{}")
 	case js.TypeBoolean, js.TypeNumber, js.TypeSymbol, js.TypeObject, js.TypeFunction:
-		return []byte(js.Global().Get("JSON").Call("stringify", a).String())
-	default:
-		return []byte(js.Global().Get("JSON").Call("stringify", a).String())
 	}
+	return []byte(js.Global().Get("JSON").Call("stringify", a).String())
 }
 
 // toJS marshals a Go value and parses it back into a native JS object so the
@@ -143,7 +142,7 @@ func input(args []js.Value) []byte {
 func toJS(v any) js.Value {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return js.ValueOf(map[string]any{"error": err.Error(), keyCode: "marshal"})
+		return js.ValueOf(map[string]any{keyError: err.Error(), keyCode: "marshal"})
 	}
 	return js.Global().Get("JSON").Call("parse", string(b))
 }
@@ -151,7 +150,7 @@ func toJS(v any) js.Value {
 // errObj renders an error as the page's error shape, mapping chronicle's
 // sentinels loosely onto stable string codes.
 func errObj(err error) map[string]any {
-	return map[string]any{"error": err.Error(), keyCode: errCode(err)}
+	return map[string]any{keyError: err.Error(), keyCode: errCode(err)}
 }
 
 func errCode(err error) string {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -214,7 +215,7 @@ func TestDiff(t *testing.T) {
 
 				t.Run("then exactly the expected field changes are reported", func(t *testing.T) {
 					got := changeSet(d)
-					if !equalStrings(got, tc.want) {
+					if !slices.Equal(got, tc.want) {
 						t.Fatalf("changes:\n got %v\nwant %v", got, tc.want)
 					}
 				})
@@ -265,7 +266,7 @@ func TestDiff(t *testing.T) {
 		t.Run("when diffed against its creation", func(t *testing.T) {
 			t.Run("then every field is reported as added", func(t *testing.T) {
 				want := []string{`added /a: <nil> -> 1`, `added /b: <nil> -> 2`}
-				if got := changeSet(d); !equalStrings(got, want) {
+				if got := changeSet(d); !slices.Equal(got, want) {
 					t.Fatalf("changes:\n got %v\nwant %v", got, want)
 				}
 			})
@@ -286,7 +287,7 @@ func TestDiff(t *testing.T) {
 					t.Fatalf("Diff failed: %v", err)
 				}
 				want := []string{`removed /a: 1 -> <nil>`, `removed /b: 2 -> <nil>`}
-				if got := changeSet(rev); !equalStrings(got, want) {
+				if got := changeSet(rev); !slices.Equal(got, want) {
 					t.Fatalf("changes:\n got %v\nwant %v", got, want)
 				}
 			})
@@ -358,7 +359,7 @@ func TestDiff(t *testing.T) {
 					t.Fatalf("Diff failed: %v", err)
 				}
 				want := []string{`modified /salary: 50000 -> 60000`}
-				if got := changeSet(d); !equalStrings(got, want) {
+				if got := changeSet(d); !slices.Equal(got, want) {
 					t.Fatalf("changes:\n got %v\nwant %v", got, want)
 				}
 			})

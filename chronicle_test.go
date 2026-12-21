@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -28,7 +28,7 @@ func newTestLog(t *testing.T, opts ...Option) (*Log, *MemStore, *FixedClock) {
 	return NewLog(store, all...), store, clock
 }
 
-func mustPut(t *testing.T, l *Log, id string, data string, from, to time.Time) Result {
+func mustPut(t *testing.T, l *Log, id, data string, from, to time.Time) Result {
 	t.Helper()
 	res, err := l.Put(t.Context(), employee, id, []byte(data), from, to, alice())
 	if err != nil {
@@ -37,7 +37,7 @@ func mustPut(t *testing.T, l *Log, id string, data string, from, to time.Time) R
 	return res
 }
 
-func mustCorrect(t *testing.T, l *Log, id string, data string, from, to time.Time) Result {
+func mustCorrect(t *testing.T, l *Log, id, data string, from, to time.Time) Result {
 	t.Helper()
 	res, err := l.Correct(t.Context(), employee, id, []byte(data), from, to, bob())
 	if err != nil {
@@ -54,25 +54,13 @@ func currentSegments(t *testing.T, l *Log, id string) []string {
 	if err != nil {
 		t.Fatalf("History failed: %v", err)
 	}
-	sort.Slice(recs, func(i, j int) bool { return compareStarts(recs[i].ValidFrom, recs[j].ValidFrom) < 0 })
+	slices.SortFunc(recs, func(a, b Record) int { return compareStarts(a.ValidFrom, b.ValidFrom) })
 	out := make([]string, len(recs))
 	for i := range recs {
 		r := &recs[i]
 		out[i] = fmt.Sprintf("%s=%s", r.Valid(), r.Data)
 	}
 	return out
-}
-
-func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // assertInvariants checks everything the library promises about a store's
@@ -477,7 +465,7 @@ func TestPutOverlapCases(t *testing.T) {
 			t.Run("when the current tiling is read", func(t *testing.T) {
 				got := currentSegments(t, l, "e")
 				t.Run("then the intervals are split as expected", func(t *testing.T) {
-					if !equalStrings(got, tc.want) {
+					if !slices.Equal(got, tc.want) {
 						t.Fatalf("current tiling:\n got %v\nwant %v", got, tc.want)
 					}
 				})
@@ -977,7 +965,7 @@ func TestFixedClock(t *testing.T) {
 	t.Run("given a ClockFunc", func(t *testing.T) {
 		t.Run("when it is used as a Clock", func(t *testing.T) {
 			t.Run("then it reports what the function returns", func(t *testing.T) {
-				var c Clock = ClockFunc(func() time.Time { return t2() })
+				var c Clock = ClockFunc(t2)
 				if !c.Now().Equal(t2()) {
 					t.Fatalf("Now() = %s; want %s", c.Now(), t2())
 				}

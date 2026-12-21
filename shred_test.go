@@ -9,12 +9,19 @@ import (
 	"time"
 )
 
-func newShredLog(t *testing.T) (*Log, *MemStore, *MemKeyring, *FixedClock) {
+// shredFixture is a log with a keyring, and the parts a test reaches into.
+type shredFixture struct {
+	log     *Log
+	store   *MemStore
+	keyring *MemKeyring
+	clock   *FixedClock
+}
+
+func newShredLog(t *testing.T) shredFixture {
 	t.Helper()
-	keyring := NewMemKeyring()
-	clock := NewFixedClock(t0())
-	store := NewMemStore()
-	return NewLog(store, WithClock(clock), WithKeyring(keyring)), store, keyring, clock
+	f := shredFixture{keyring: NewMemKeyring(), clock: NewFixedClock(t0()), store: NewMemStore()}
+	f.log = NewLog(f.store, WithClock(f.clock), WithKeyring(f.keyring))
+	return f
 }
 
 func TestShredding(t *testing.T) {
@@ -22,7 +29,8 @@ func TestShredding(t *testing.T) {
 	plaintext := `{"name":"Alice","salary":50000}`
 
 	t.Run("given a write for a subject", func(t *testing.T) {
-		l, store, _, clock := newShredLog(t)
+		fx := newShredLog(t)
+		l, store, clock := fx.log, fx.store, fx.clock
 		clock.Advance(time.Second)
 		res, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1(), time.Time{}, alice(),
 			WithSubject("subj-alice"), WithMetaValue("ticket", "HR-1"))
@@ -108,7 +116,8 @@ func TestShredding(t *testing.T) {
 	})
 
 	t.Run("given a subject whose interval is later split", func(t *testing.T) {
-		l, _, _, clock := newShredLog(t)
+		fx := newShredLog(t)
+		l, clock := fx.log, fx.clock
 		clock.Advance(time.Second)
 		_, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1(), t5(), alice(),
 			WithSubject("subj-alice"))
@@ -134,7 +143,8 @@ func TestShredding(t *testing.T) {
 	})
 
 	t.Run("given the subject's key is destroyed", func(t *testing.T) {
-		l, _, keyring, clock := newShredLog(t)
+		fx := newShredLog(t)
+		l, keyring, clock := fx.log, fx.keyring, fx.clock
 		clock.Advance(time.Second)
 		_, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1(), time.Time{}, alice(),
 			WithSubject("subj-alice"))
@@ -196,7 +206,8 @@ func TestShredding(t *testing.T) {
 	})
 
 	t.Run("given tampered or mismatched ciphertext", func(t *testing.T) {
-		l, store, _, clock := newShredLog(t)
+		fx := newShredLog(t)
+		l, store, clock := fx.log, fx.store, fx.clock
 		clock.Advance(time.Second)
 		res, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1(), time.Time{}, alice(),
 			WithSubject("subj-alice"))
@@ -279,7 +290,8 @@ func TestShredding(t *testing.T) {
 			})
 		})
 		t.Run("when it reads a record another log encrypted", func(t *testing.T) {
-			shredded, _, _, sclock := newShredLog(t)
+			fx := newShredLog(t)
+			shredded, sclock := fx.log, fx.clock
 			sclock.Advance(time.Second)
 			_, err := shredded.Put(ctx, employee, "e9", []byte(plaintext), t1(), time.Time{}, alice(),
 				WithSubject("s"))
@@ -328,7 +340,7 @@ func TestShredding(t *testing.T) {
 		}
 
 		t.Run("when the key is destroyed", func(t *testing.T) {
-			before := verify(t, store, "e1")
+			before := verify(t, store)
 			if !before.Intact() {
 				t.Fatalf("chain broken before destruction: %+v", before.Divergence)
 			}
@@ -336,7 +348,7 @@ func TestShredding(t *testing.T) {
 				t.Fatalf("DestroyKey failed: %v", err)
 			}
 			t.Run("then the chain still verifies — the hash covers the ciphertext", func(t *testing.T) {
-				after := verify(t, store, "e1")
+				after := verify(t, store)
 				if !after.Intact() {
 					t.Fatalf("divergence = %+v; shredding must not break tamper evidence", after.Divergence)
 				}
@@ -364,7 +376,8 @@ func TestSealPrimitives(t *testing.T) {
 	})
 
 	t.Run("given a cancelled context", func(t *testing.T) {
-		l, _, _, _ := newShredLog(t)
+		fx := newShredLog(t)
+		l := fx.log
 		cctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		t.Run("when Decrypt is called", func(t *testing.T) {

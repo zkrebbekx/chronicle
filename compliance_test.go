@@ -10,7 +10,8 @@ import (
 // This file tests the compliance capabilities on MemStore — deletion with
 // tombstones, and legal holds — plus the Hold type's own semantics.
 
-func seedSuperseded(t *testing.T, s *MemStore) (old, current Record) {
+// seedSuperseded writes r-old, then supersedes it with r-cur.
+func seedSuperseded(t *testing.T, s *MemStore) {
 	t.Helper()
 	ctx := t.Context()
 	tx1, err := s.Apply(ctx, ApplyRequest{TxAt: t1(), Plan: StaticWrite(Write{Insert: []Record{{
@@ -28,7 +29,6 @@ func seedSuperseded(t *testing.T, s *MemStore) (old, current Record) {
 	if err != nil {
 		t.Fatalf("seed Apply failed: %v", err)
 	}
-	return byIDStore(t, s, "r-old"), byIDStore(t, s, "r-cur")
 }
 
 func byIDStore(t *testing.T, s Store, id RecordID) Record {

@@ -33,7 +33,17 @@ func (r *rng) intn(n int) int {
 	if n <= 0 {
 		return 0
 	}
-	return int(r.next() % uint64(n))
+	// The remainder is below n, so it fits in an int.
+	return int(r.next() % uint64(n)) //nolint:gosec // G115: see above.
+}
+
+// markCovered records every probe that iv contains.
+func markCovered(covered map[time.Time]bool, iv Interval) {
+	for _, p := range probes() {
+		if iv.Contains(p) {
+			covered[p] = true
+		}
+	}
 }
 
 // grid is the set of instants the property test draws interval bounds from. A
@@ -156,23 +166,19 @@ func TestPropertyInvariantsHoldOverRandomSequences(t *testing.T) {
 					_, err = l.PutInterval(ctx, employee, entity, data, iv, actor)
 				}
 
-				if wantErr := iv.Validate() != nil; wantErr {
-					rejected++
-					if !errors.Is(err, ErrInvalidInterval) {
-						t.Fatalf("step %d: writing malformed interval %s = %v; want ErrInvalidInterval", step, iv, err)
-					}
+				wantErr := iv.Validate() != nil
+				switch {
+				case wantErr && !errors.Is(err, ErrInvalidInterval):
+					t.Fatalf("step %d: writing malformed interval %s = %v; want ErrInvalidInterval", step, iv, err)
+				case !wantErr && err != nil:
+					t.Fatalf("step %d: writing %s failed: %v", step, iv, err)
+				case wantErr:
 					// A rejected write must have changed nothing, so the
 					// coverage check below still applies unchanged.
-				} else {
+					rejected++
+				default:
 					writes++
-					if err != nil {
-						t.Fatalf("step %d: writing %s failed: %v", step, iv, err)
-					}
-					for _, p := range probes() {
-						if iv.Contains(p) {
-							everCovered[entity][p] = true
-						}
-					}
+					markCovered(everCovered[entity], iv)
 				}
 
 				assertInvariants(t, store)

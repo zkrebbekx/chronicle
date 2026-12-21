@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -16,18 +15,20 @@ import (
 	"github.com/zkrebbekx/chronicle"
 )
 
-func jan() time.Time { return date(2026, 1, 1) }
+func jan() time.Time { return firstOf(time.January) }
 
-func march() time.Time { return date(2026, 3, 1) }
+func march() time.Time { return firstOf(time.March) }
 
-func april() time.Time { return date(2026, 4, 1) }
+func april() time.Time { return firstOf(time.April) }
 
-func june() time.Time { return date(2026, 6, 1) }
+func june() time.Time { return firstOf(time.June) }
 
-func sept() time.Time { return date(2026, 9, 1) }
+func sept() time.Time { return firstOf(time.September) }
 
-func date(y int, m time.Month, d int) time.Time {
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+// firstOf returns midnight UTC on the first of a month of 2026, the year the
+// story runs in.
+func firstOf(m time.Month) time.Time {
+	return time.Date(2026, m, 1, 0, 0, 0, 0, time.UTC)
 }
 
 func main() {
@@ -82,7 +83,10 @@ func run() error {
 	}
 	section("2. Raise entered in April, effective June")
 	fmt.Printf("   superseded %d record(s); wrote %d\n", len(raise.Superseded), len(raise.Written))
-	printTimeline(ctx, lg, chronicle.Now())
+	err = printTimeline(ctx, lg, chronicle.Now())
+	if err != nil {
+		return err
+	}
 
 	// -----------------------------------------------------------------
 	// 3. A retroactive correction: the January figure was always wrong.
@@ -97,7 +101,10 @@ func run() error {
 		return err
 	}
 	section("3. Retroactive correction in September")
-	printTimeline(ctx, lg, chronicle.Now())
+	err = printTimeline(ctx, lg, chronicle.Now())
+	if err != nil {
+		return err
+	}
 
 	// -----------------------------------------------------------------
 	// 4. The bitemporal question. Same stretch of world-time, two
@@ -113,13 +120,34 @@ func run() error {
 		return err
 	}
 
+	err = changes(ctx, lg, hired.TxAt, corrected.TxAt)
+	if err != nil {
+		return err
+	}
+	err = auditTrail(ctx, lg)
+	if err != nil {
+		return err
+	}
+	err = paginate(ctx, lg, audit)
+	if err != nil {
+		return err
+	}
+	guardrails(ctx, lg, hr)
+
+	fmt.Println()
+	fmt.Printf("%d records in the log; none were ever destroyed.\n", store.Len())
+	return nil
+}
+
+// changes prints what the correction changed in March, field by field.
+func changes(ctx context.Context, lg *chronicle.Log, hiredAt, correctedAt time.Time) error {
 	// -----------------------------------------------------------------
 	// 5. What the correction actually changed, field by field.
 	// -----------------------------------------------------------------
 	section("5. What the correction changed")
 	delta, err := lg.Diff(ctx, "employee", "alice",
-		chronicle.As{ValidAt: march(), TxAt: hired.TxAt},
-		chronicle.As{ValidAt: march(), TxAt: corrected.TxAt},
+		chronicle.As{ValidAt: march(), TxAt: hiredAt},
+		chronicle.As{ValidAt: march(), TxAt: correctedAt},
 	)
 	if err != nil {
 		return err
@@ -127,7 +155,11 @@ func run() error {
 	for _, c := range delta.Changes {
 		fmt.Printf("   %-9s %-18s %v -> %v\n", c.Op, c.Path, c.Old, c.New)
 	}
+	return nil
+}
 
+// auditTrail prints who wrote what, and why.
+func auditTrail(ctx context.Context, lg *chronicle.Log) error {
 	// -----------------------------------------------------------------
 	// 6. The audit trail: who wrote what, and why.
 	// -----------------------------------------------------------------
@@ -145,14 +177,19 @@ func run() error {
 		fmt.Printf("   %-11s valid %-46s tx %s (%s)\n       by %-14s %s\n",
 			r.Intent, r.Valid(), ts(r.TxFrom), status, r.Actor.Name, quote(r.Reason))
 	}
+	return nil
+}
 
+// paginate writes corrections for other employees and pages through every
+// correction.
+func paginate(ctx context.Context, lg *chronicle.Log, audit chronicle.Actor) error {
 	// -----------------------------------------------------------------
 	// 7. Cross-entity query with keyset pagination.
 	// -----------------------------------------------------------------
 	section("7. Paginated query, corrections only")
 	for i := range 6 {
 		id := fmt.Sprintf("bob-%d", i)
-		_, err = lg.Correct(ctx, "employee", id, []byte(`{"salary":40000}`), jan(), time.Time{}, audit)
+		_, err := lg.Correct(ctx, "employee", id, []byte(`{"salary":40000}`), jan(), time.Time{}, audit)
 		if err != nil {
 			return err
 		}
@@ -177,12 +214,16 @@ func run() error {
 		}
 		cursor = next
 	}
+	return nil
+}
 
+// guardrails shows what the API refuses to do.
+func guardrails(ctx context.Context, lg *chronicle.Log, hr chronicle.Actor) {
 	// -----------------------------------------------------------------
 	// 8. What the API refuses to do.
 	// -----------------------------------------------------------------
 	section("8. Guardrails")
-	_, err = lg.Put(ctx, "employee", "carol", []byte(`{}`), jan(), june(), chronicle.Actor{})
+	_, err := lg.Put(ctx, "employee", "carol", []byte(`{}`), jan(), june(), chronicle.Actor{})
 	fmt.Printf("   write with no actor        -> ErrMissingActor: %v\n", errors.Is(err, chronicle.ErrMissingActor))
 
 	_, err = lg.Put(ctx, "employee", "carol", []byte(`{}`), june(), jan(), hr)
@@ -196,10 +237,6 @@ func run() error {
 
 	_, _, err = lg.Query(ctx, chronicle.Query{Kind: "employee", After: chronicle.Cursor("nonsense!!")})
 	fmt.Printf("   mangled pagination cursor  -> ErrInvalidCursor: %v\n", errors.Is(err, chronicle.ErrInvalidCursor))
-
-	fmt.Println()
-	fmt.Printf("%d records in the log; none were ever destroyed.\n", store.Len())
-	return nil
 }
 
 func believed(ctx context.Context, lg *chronicle.Log, validAt, txAt time.Time, when string) error {
@@ -211,15 +248,16 @@ func believed(ctx context.Context, lg *chronicle.Log, validAt, txAt time.Time, w
 	return nil
 }
 
-func printTimeline(ctx context.Context, lg *chronicle.Log, as chronicle.As) {
+func printTimeline(ctx context.Context, lg *chronicle.Log, as chronicle.As) error {
 	recs, err := lg.Timeline(ctx, "employee", "alice", as)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	for i := range recs {
 		r := &recs[i]
 		fmt.Printf("   %-46s %s\n", r.Valid(), r.Data)
 	}
+	return nil
 }
 
 func section(title string) {

@@ -52,7 +52,7 @@ var schemaSeq atomic.Uint64 //nolint:gochecknoglobals // see above.
 // factory a [chroniclefest.T], and both satisfy this.
 type fixtureT interface {
 	Helper()
-	Cleanup(func())
+	Cleanup(f func())
 	Errorf(format string, args ...any)
 	Fatalf(format string, args ...any)
 }
@@ -93,9 +93,9 @@ func newStore(t fixtureT, db *sql.DB) *pgstore.Store {
 
 // newStoreNamed is [newStore] plus the schema it landed in, for tests that need
 // to open a second store over the same table through a different pool.
-func newStoreNamed(t fixtureT, db *sql.DB) (*pgstore.Store, string) {
+func newStoreNamed(t fixtureT, db *sql.DB) (store *pgstore.Store, schema string) {
 	t.Helper()
-	schema := fmt.Sprintf("chronicle_test_%d_%d", os.Getpid(), schemaSeq.Add(1))
+	schema = fmt.Sprintf("chronicle_test_%d_%d", os.Getpid(), schemaSeq.Add(1))
 
 	ctx := context.Background()
 	if _, err := db.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`); err != nil {

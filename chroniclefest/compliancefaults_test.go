@@ -208,7 +208,7 @@ func (k *aliasedKeys) Key(_ context.Context, subject string) ([]byte, error) {
 		return key, nil
 	}
 	key := make([]byte, chronicle.KeySize)
-	key[0] = byte(len(k.keys) + 1) // distinct per subject, deterministic
+	copy(key, subject) // distinct per subject, deterministic
 	k.keys[subject] = key
 	return key, nil
 }
