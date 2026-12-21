@@ -4,8 +4,8 @@ go 1.26.0
 
 require (
 	github.com/jackc/pgx/v5 v5.9.2
-	github.com/zkrebbekx/chronicle v0.2.0
-	github.com/zkrebbekx/chronicle/pgstore v0.1.2
+	github.com/zkrebbekx/chronicle v0.3.0
+	github.com/zkrebbekx/chronicle/pgstore v0.2.0
 )
 
 require (
