@@ -88,7 +88,7 @@ func TestErrorMapping(t *testing.T) {
 // TestInternalErrorsDoNotLeak drives an unmapped error through a live
 // handler and asserts the generic body.
 func TestInternalErrorsDoNotLeak(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	// Closing the store under the server makes every store call fail with
 	// ErrClosed — mapped 503 — proving mapped non-4xx paths render the
 	// contract too.

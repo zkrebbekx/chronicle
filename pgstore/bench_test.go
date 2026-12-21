@@ -33,7 +33,7 @@ func benchStore(b *testing.B) *pgstore.Store {
 	if err != nil {
 		b.Fatalf("creating schema: %v", err)
 	}
-	b.Cleanup(func() { _, _ = db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`) })
+	b.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`) })
 
 	store, err := pgstore.New(db, pgstore.WithSchema(schema))
 	if err != nil {

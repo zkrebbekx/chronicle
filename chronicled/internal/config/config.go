@@ -74,6 +74,10 @@ type Config struct {
 	ShutdownTimeout time.Duration
 }
 
+// exampleTokens shows the token table's shape in error messages. Its token
+// is a placeholder, not a credential.
+//
+//nolint:gosec // G101: see above.
 const exampleTokens = `[{"token":"s3cret","role":"writer","actor":{"id":"svc-payroll","type":"service","name":"Payroll"}}]`
 
 // Error reports a configuration value that is missing or not valid. Its
@@ -190,7 +194,8 @@ func loadTokens(getenv func(string) string) ([]Token, error) {
 	case inline != "":
 		raw = []byte(inline)
 	default:
-		b, err := os.ReadFile(file)
+		// The operator names the file; reading it is the point.
+		b, err := os.ReadFile(file) //nolint:gosec // G304: see above.
 		if err != nil {
 			return nil, fmt.Errorf("read %s=%s: %w", EnvTokensFile, file, err)
 		}

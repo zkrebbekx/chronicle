@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,17 +141,21 @@ func parseIntent(v string) (chronicle.Intent, error) {
 
 // handlePut is POST /v1/{kind}/{entity}/records.
 func (s *Server) handlePut(w http.ResponseWriter, r *http.Request) {
-	s.handleWrite(w, r, false)
+	s.handleWrite(w, r, s.log.Put)
 }
 
 // handleCorrect is POST /v1/{kind}/{entity}/corrections. Same shape as a
 // put; the record is marked IntentCorrection, which is what makes "when did
 // we discover we were wrong" answerable later.
 func (s *Server) handleCorrect(w http.ResponseWriter, r *http.Request) {
-	s.handleWrite(w, r, true)
+	s.handleWrite(w, r, s.log.Correct)
 }
 
-func (s *Server) handleWrite(w http.ResponseWriter, r *http.Request, correct bool) {
+// writeFunc is [chronicle.Log.Put] or [chronicle.Log.Correct].
+type writeFunc func(ctx context.Context, kind, entityID string, data []byte, validFrom, validTo time.Time, actor chronicle.Actor, opts ...chronicle.WriteOption) (chronicle.Result, error)
+
+// handleWrite decodes a write request and makes it with write.
+func (s *Server) handleWrite(w http.ResponseWriter, r *http.Request, write writeFunc) {
 	kind, entity := r.PathValue("kind"), r.PathValue("entity")
 
 	var req writeRequest
@@ -220,10 +225,6 @@ func (s *Server) handleWrite(w http.ResponseWriter, r *http.Request, correct boo
 		return
 	}
 	actor := principal.Actor
-	write := s.log.Put
-	if correct {
-		write = s.log.Correct
-	}
 	res, err := write(r.Context(), kind, entity, compact.Bytes(), validFrom, validTo, actor, opts...)
 	if err != nil {
 		s.respondError(w, r, err)

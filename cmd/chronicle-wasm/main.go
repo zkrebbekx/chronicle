@@ -36,7 +36,20 @@ import (
 // scenarios set their own instants.
 func baseClock() time.Time { return time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC) }
 
-var ctx = context.Background()
+// The JSON keys and error code that more than one response uses.
+const (
+	keyTxAt    = "txAt"
+	keyRecords = "records"
+	keyPath    = "path"
+	keyClock   = "clock"
+	keyCode    = "code"
+)
+
+// The errors the handlers return for bad input.
+var (
+	errBadTime         = errors.New("cannot parse time")
+	errUnknownScenario = errors.New("unknown scenario")
+)
 
 // engine holds the single in-memory log the whole page shares. WebAssembly is
 // single-threaded and JS callbacks are serialized on the event loop, so the
@@ -48,9 +61,7 @@ type engine struct {
 	clock *chronicle.FixedClock
 }
 
-var st engine
-
-// rebuild replaces the log with a fresh, empty one. The caller holds st.mu.
+// rebuild replaces the log with a fresh, empty one. The caller holds e.mu.
 func (e *engine) rebuild() {
 	e.clock = chronicle.NewFixedClock(baseClock())
 	e.store = chronicle.NewMemStore()
@@ -58,21 +69,24 @@ func (e *engine) rebuild() {
 }
 
 func main() {
-	st.mu.Lock()
-	st.rebuild()
-	st.mu.Unlock()
+	ctx := context.Background()
+	e := &engine{}
+	e.mu.Lock()
+	e.rebuild()
+	e.mu.Unlock()
 
 	obj := map[string]any{}
-	register(obj, "setClock", handleSetClock)
-	register(obj, "put", handlePut(false))
-	register(obj, "correct", handlePut(true))
-	register(obj, "get", handleGet)
-	register(obj, "timeline", handleTimeline)
-	register(obj, "history", handleHistory)
-	register(obj, "fieldHistory", handleFieldHistory)
-	register(obj, "query", handleQuery)
-	register(obj, "reset", handleReset)
-	register(obj, "loadScenario", handleLoadScenario)
+	reg := func(name string, fn func(context.Context, []byte) (any, error)) { register(ctx, obj, name, fn) }
+	reg("setClock", e.handleSetClock)
+	reg("put", e.handleWrite(e.put))
+	reg("correct", e.handleWrite(e.correct))
+	reg("get", e.handleGet)
+	reg("timeline", e.handleTimeline)
+	reg("history", e.handleHistory)
+	reg("fieldHistory", e.handleFieldHistory)
+	reg("query", e.handleQuery)
+	reg("reset", e.handleReset)
+	reg("loadScenario", e.handleLoadScenario)
 	obj["scenarios"] = toJS(scenarioList())
 
 	js.Global().Set("chronicle", js.ValueOf(obj))
@@ -88,15 +102,15 @@ func main() {
 // register wraps a handler so every call recovers from a panic into a returned
 // {error} rather than tearing down the wasm instance, and marshals the result
 // to a real JS object.
-func register(obj map[string]any, name string, fn func([]byte) (any, error)) {
+func register(ctx context.Context, obj map[string]any, name string, fn func(context.Context, []byte) (any, error)) {
 	obj[name] = js.FuncOf(func(_ js.Value, args []js.Value) (result any) {
 		defer func() {
 			if r := recover(); r != nil {
-				result = toJS(map[string]any{"error": fmt.Sprintf("panic: %v", r), "code": "panic"})
+				result = toJS(map[string]any{"error": fmt.Sprintf("panic: %v", r), keyCode: "panic"})
 			}
 		}()
 		in := input(args)
-		out, err := fn(in)
+		out, err := fn(ctx, in)
 		if err != nil {
 			return toJS(errObj(err))
 		}
@@ -117,6 +131,8 @@ func input(args []js.Value) []byte {
 		return []byte(a.String())
 	case js.TypeUndefined, js.TypeNull:
 		return []byte("{}")
+	case js.TypeBoolean, js.TypeNumber, js.TypeSymbol, js.TypeObject, js.TypeFunction:
+		return []byte(js.Global().Get("JSON").Call("stringify", a).String())
 	default:
 		return []byte(js.Global().Get("JSON").Call("stringify", a).String())
 	}
@@ -127,7 +143,7 @@ func input(args []js.Value) []byte {
 func toJS(v any) js.Value {
 	b, err := json.Marshal(v)
 	if err != nil {
-		b, _ = json.Marshal(map[string]any{"error": err.Error(), "code": "marshal"})
+		return js.ValueOf(map[string]any{"error": err.Error(), keyCode: "marshal"})
 	}
 	return js.Global().Get("JSON").Call("parse", string(b))
 }
@@ -135,7 +151,7 @@ func toJS(v any) js.Value {
 // errObj renders an error as the page's error shape, mapping chronicle's
 // sentinels loosely onto stable string codes.
 func errObj(err error) map[string]any {
-	return map[string]any{"error": err.Error(), "code": errCode(err)}
+	return map[string]any{"error": err.Error(), keyCode: errCode(err)}
 }
 
 func errCode(err error) string {
@@ -234,7 +250,7 @@ func parseTime(s string) (time.Time, error) {
 	if t, err := time.Parse("2006-01-02", s); err == nil {
 		return t.UTC(), nil
 	}
-	return time.Time{}, fmt.Errorf("cannot parse time %q (want RFC 3339 or YYYY-MM-DD)", s)
+	return time.Time{}, fmt.Errorf("%w %q (want RFC 3339 or YYYY-MM-DD)", errBadTime, s)
 }
 
 // --- write handlers ---------------------------------------------------------
@@ -249,8 +265,13 @@ type putIn struct {
 	Actor     string          `json:"actor"`
 }
 
-func handlePut(correct bool) func([]byte) (any, error) {
-	return func(in []byte) (any, error) {
+// writeFunc is [engine.put] or [engine.correct].
+type writeFunc func(ctx context.Context, kind, entity string, data []byte, vf, vt time.Time, actor, reason string) (chronicle.Result, error)
+
+// handleWrite returns the handler that decodes a write and makes it with
+// write.
+func (e *engine) handleWrite(write writeFunc) func(context.Context, []byte) (any, error) {
+	return func(ctx context.Context, in []byte) (any, error) {
 		var p putIn
 		if err := json.Unmarshal(in, &p); err != nil {
 			return nil, err
@@ -263,9 +284,9 @@ func handlePut(correct bool) func([]byte) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("validTo: %w", err)
 		}
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		res, err := st.write(correct, p.Kind, p.Entity, dataBytes(p.Data), vf, vt, p.Actor, p.Reason)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		res, err := write(ctx, p.Kind, p.Entity, dataBytes(p.Data), vf, vt, p.Actor, p.Reason)
 		if err != nil {
 			return nil, err
 		}
@@ -273,18 +294,26 @@ func handlePut(correct bool) func([]byte) (any, error) {
 	}
 }
 
-// write is the unlocked write path shared by the exported handlers and the
-// scenario scripts. The caller holds st.mu.
-func (e *engine) write(correct bool, kind, entity string, data []byte, vf, vt time.Time, actor, reason string) (chronicle.Result, error) {
-	who := chronicle.Actor{ID: actor, Name: actor, Type: "user"}
-	var opts []chronicle.WriteOption
-	if reason != "" {
-		opts = append(opts, chronicle.WithReason(reason))
+// put and correct are the unlocked write paths shared by the exported
+// handlers and the scenario scripts. The caller holds e.mu.
+func (e *engine) put(ctx context.Context, kind, entity string, data []byte, vf, vt time.Time, actor, reason string) (chronicle.Result, error) {
+	return e.log.Put(ctx, kind, entity, data, vf, vt, user(actor), reasonOpts(reason)...)
+}
+
+func (e *engine) correct(ctx context.Context, kind, entity string, data []byte, vf, vt time.Time, actor, reason string) (chronicle.Result, error) {
+	return e.log.Correct(ctx, kind, entity, data, vf, vt, user(actor), reasonOpts(reason)...)
+}
+
+// user is the actor the playground writes as: a user named by the page.
+func user(name string) chronicle.Actor {
+	return chronicle.Actor{ID: name, Name: name, Type: "user"}
+}
+
+func reasonOpts(reason string) []chronicle.WriteOption {
+	if reason == "" {
+		return nil
 	}
-	if correct {
-		return e.log.Correct(ctx, kind, entity, data, vf, vt, who, opts...)
-	}
-	return e.log.Put(ctx, kind, entity, data, vf, vt, who, opts...)
+	return []chronicle.WriteOption{chronicle.WithReason(reason)}
 }
 
 func dataBytes(raw json.RawMessage) []byte {
@@ -300,7 +329,7 @@ func resultJSON(res chronicle.Result) map[string]any {
 		superseded[i] = string(id)
 	}
 	return map[string]any{
-		"txAt":       fmtTime(res.TxAt),
+		keyTxAt:      fmtTime(res.TxAt),
 		"record":     recJSON(res.Record),
 		"written":    recsJSON(res.Written),
 		"superseded": superseded,
@@ -316,7 +345,7 @@ type getIn struct {
 	TxAt    string `json:"txAt"`
 }
 
-func handleGet(in []byte) (any, error) {
+func (e *engine) handleGet(ctx context.Context, in []byte) (any, error) {
 	var g getIn
 	if err := json.Unmarshal(in, &g); err != nil {
 		return nil, err
@@ -329,9 +358,9 @@ func handleGet(in []byte) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("txAt: %w", err)
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	rec, err := st.log.Get(ctx, g.Kind, g.Entity, chronicle.As{ValidAt: va, TxAt: ta})
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rec, err := e.log.Get(ctx, g.Kind, g.Entity, chronicle.As{ValidAt: va, TxAt: ta})
 	if errors.Is(err, chronicle.ErrNotFound) {
 		// Not an error to the page: an empty cell is a fact, not a failure.
 		return map[string]any{"found": false}, nil
@@ -342,7 +371,7 @@ func handleGet(in []byte) (any, error) {
 	return map[string]any{"found": true, "record": recJSON(*rec)}, nil
 }
 
-func handleTimeline(in []byte) (any, error) {
+func (e *engine) handleTimeline(ctx context.Context, in []byte) (any, error) {
 	var g getIn
 	if err := json.Unmarshal(in, &g); err != nil {
 		return nil, err
@@ -351,27 +380,27 @@ func handleTimeline(in []byte) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("txAt: %w", err)
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	recs, err := st.log.Timeline(ctx, g.Kind, g.Entity, chronicle.As{TxAt: ta})
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	recs, err := e.log.Timeline(ctx, g.Kind, g.Entity, chronicle.As{TxAt: ta})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"records": recsJSON(recs)}, nil
+	return map[string]any{keyRecords: recsJSON(recs)}, nil
 }
 
-func handleHistory(in []byte) (any, error) {
+func (e *engine) handleHistory(ctx context.Context, in []byte) (any, error) {
 	var g getIn
 	if err := json.Unmarshal(in, &g); err != nil {
 		return nil, err
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	recs, err := st.log.History(ctx, g.Kind, g.Entity)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	recs, err := e.log.History(ctx, g.Kind, g.Entity)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"records": recsJSON(recs)}, nil
+	return map[string]any{keyRecords: recsJSON(recs)}, nil
 }
 
 type fieldHistoryIn struct {
@@ -390,7 +419,7 @@ func fvJSON(v chronicle.FieldValue) fieldValueJSON {
 	return fieldValueJSON{Present: v.Present, Value: v.Value}
 }
 
-func handleFieldHistory(in []byte) (any, error) {
+func (e *engine) handleFieldHistory(ctx context.Context, in []byte) (any, error) {
 	var f fieldHistoryIn
 	if err := json.Unmarshal(in, &f); err != nil {
 		return nil, err
@@ -399,9 +428,9 @@ func handleFieldHistory(in []byte) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("validAt: %w", err)
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	revs, err := st.log.FieldHistory(ctx, f.Kind, f.Entity, f.Path, chronicle.As{ValidAt: va})
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	revs, err := e.log.FieldHistory(ctx, f.Kind, f.Entity, f.Path, chronicle.As{ValidAt: va})
 	if err != nil {
 		return nil, err
 	}
@@ -409,10 +438,10 @@ func handleFieldHistory(in []byte) (any, error) {
 	for i := range revs {
 		r := &revs[i]
 		out[i] = map[string]any{
-			"path":      r.Path,
+			keyPath:     r.Path,
 			"from":      fvJSON(r.From),
 			"to":        fvJSON(r.To),
-			"txAt":      fmtTime(r.TxAt),
+			keyTxAt:     fmtTime(r.TxAt),
 			"validFrom": fmtTime(r.ValidFrom),
 			"validTo":   fmtTime(r.ValidTo),
 			"actor":     actorJSON{ID: r.Actor.ID, Type: r.Actor.Type, Name: r.Actor.Name},
@@ -435,7 +464,7 @@ type queryIn struct {
 	Limit       int    `json:"limit"`
 }
 
-func handleQuery(in []byte) (any, error) {
+func (e *engine) handleQuery(ctx context.Context, in []byte) (any, error) {
 	var q queryIn
 	if err := json.Unmarshal(in, &q); err != nil {
 		return nil, err
@@ -469,13 +498,13 @@ func handleQuery(in []byte) (any, error) {
 	case "remainder":
 		cq.HasIntent, cq.Intent = true, chronicle.IntentRemainder
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	recs, cursor, err := st.log.Query(ctx, cq)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	recs, cursor, err := e.log.Query(ctx, cq)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"records": recsJSON(recs), "cursor": string(cursor)}, nil
+	return map[string]any{keyRecords: recsJSON(recs), "cursor": string(cursor)}, nil
 }
 
 // --- clock, reset, scenarios ------------------------------------------------
@@ -485,14 +514,14 @@ type clockIn struct {
 	Clock string `json:"clock"`
 }
 
-func handleSetClock(in []byte) (any, error) {
+func (e *engine) handleSetClock(_ context.Context, in []byte) (any, error) {
 	s := string(in)
 	// A bare RFC 3339 / date string was passed straight through by input().
 	if t, err := parseTime(s); err == nil && s != "" && s != "{}" {
-		st.mu.Lock()
-		st.clock.Set(t)
-		st.mu.Unlock()
-		return map[string]any{"clock": fmtTime(t)}, nil
+		e.mu.Lock()
+		e.clock.Set(t)
+		e.mu.Unlock()
+		return map[string]any{keyClock: fmtTime(t)}, nil
 	}
 	var c clockIn
 	if err := json.Unmarshal(in, &c); err != nil {
@@ -506,24 +535,24 @@ func handleSetClock(in []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	st.mu.Lock()
-	st.clock.Set(t)
-	st.mu.Unlock()
-	return map[string]any{"clock": fmtTime(t)}, nil
+	e.mu.Lock()
+	e.clock.Set(t)
+	e.mu.Unlock()
+	return map[string]any{keyClock: fmtTime(t)}, nil
 }
 
-func handleReset(_ []byte) (any, error) {
-	st.mu.Lock()
-	st.rebuild()
-	st.mu.Unlock()
-	return map[string]any{"ok": true, "clock": fmtTime(baseClock())}, nil
+func (e *engine) handleReset(_ context.Context, _ []byte) (any, error) {
+	e.mu.Lock()
+	e.rebuild()
+	e.mu.Unlock()
+	return map[string]any{"ok": true, keyClock: fmtTime(baseClock())}, nil
 }
 
 type scenarioIn struct {
 	Name string `json:"name"`
 }
 
-func handleLoadScenario(in []byte) (any, error) {
+func (e *engine) handleLoadScenario(ctx context.Context, in []byte) (any, error) {
 	name := string(in)
 	if name == "" || name == "{}" || name[0] == '{' {
 		var s scenarioIn
@@ -531,14 +560,14 @@ func handleLoadScenario(in []byte) (any, error) {
 			name = s.Name
 		}
 	}
-	sc, ok := scenarios[name]
-	if !ok {
-		return nil, fmt.Errorf("unknown scenario %q", name)
+	sc := findScenario(name)
+	if sc == nil {
+		return nil, fmt.Errorf("%w %q", errUnknownScenario, name)
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.rebuild()
-	if err := sc.run(&st); err != nil {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rebuild()
+	if err := sc.run(ctx, e); err != nil {
 		return nil, err
 	}
 	return map[string]any{
@@ -547,8 +576,8 @@ func handleLoadScenario(in []byte) (any, error) {
 		"title":  sc.Title,
 		"kind":   sc.Kind,
 		"entity": sc.Entity,
-		"path":   sc.Path,
-		"focus":  map[string]any{"validAt": fmtTime(sc.FocusValid), "txAt": fmtTime(sc.FocusTx)},
+		keyPath:  sc.Path,
+		"focus":  map[string]any{"validAt": fmtTime(sc.FocusValid), keyTxAt: fmtTime(sc.FocusTx)},
 		"note":   sc.Note,
 	}, nil
 }

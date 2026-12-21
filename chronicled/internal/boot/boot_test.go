@@ -37,14 +37,14 @@ func TestRunEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = admin.Close() }()
-	_, err = admin.Exec(`CREATE SCHEMA "` + schema + `"`)
+	_, err = admin.ExecContext(t.Context(), `CREATE SCHEMA "`+schema+`"`)
 	if err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
 	defer func() {
-		_, err = admin.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`)
-		if err != nil {
-			t.Errorf("drop schema: %v", err)
+		_, dropErr := admin.ExecContext(t.Context(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
+		if dropErr != nil {
+			t.Errorf("drop schema: %v", dropErr)
 		}
 	}()
 	u, err := url.Parse(dsn)
@@ -82,71 +82,68 @@ func TestRunEndToEnd(t *testing.T) {
 	select {
 	case a := <-addrCh:
 		base = "http://" + a.String()
-	case err := <-done:
-		t.Fatalf("Run returned before listening: %v", err)
+	case runErr := <-done:
+		t.Fatalf("Run returned before listening: %v", runErr)
 	case <-time.After(15 * time.Second):
 		t.Fatal("service did not start listening")
 	}
 
-	get := func(path, token string) (*http.Response, []byte) {
+	// do sends req and returns the status and the whole body.
+	do := func(req *http.Request) (status int, body []byte) {
 		t.Helper()
-		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+		resp, doErr := http.DefaultClient.Do(req)
+		if doErr != nil {
+			t.Fatalf("%s %s: %v", req.Method, req.URL.Path, doErr)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ = io.ReadAll(resp.Body)
+		return resp.StatusCode, body
+	}
+	get := func(path, token string) (status int, body []byte) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, base+path, http.NoBody)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("GET %s: %v", path, err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		return resp, body
+		return do(req)
 	}
 
 	// Liveness and readiness, unauthenticated.
-	if resp, body := get("/healthz", ""); resp.StatusCode != http.StatusOK {
-		t.Fatalf("healthz = %d: %s", resp.StatusCode, body)
+	if status, body := get("/healthz", ""); status != http.StatusOK {
+		t.Fatalf("healthz = %d: %s", status, body)
 	}
-	if resp, body := get("/readyz", ""); resp.StatusCode != http.StatusOK {
-		t.Fatalf("readyz = %d: %s", resp.StatusCode, body)
+	if status, body := get("/readyz", ""); status != http.StatusOK {
+		t.Fatalf("readyz = %d: %s", status, body)
 	}
 
 	// One authenticated write and read through the booted stack, proving
 	// migration ran and the token table works.
 	putBody := strings.NewReader(`{"data":{"v":1},"validFrom":"2026-01-01T00:00:00Z"}`)
-	req, _ := http.NewRequest(http.MethodPost, base+"/v1/thing/x/records", putBody)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/v1/thing/x/records", putBody)
 	req.Header.Set("Authorization", "Bearer boot-writer")
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	status, created := do(req)
+	if status != http.StatusCreated {
+		t.Fatalf("write = %d: %s", status, created)
+	}
+	var result createdBody
+	err = json.Unmarshal(created, &result)
 	if err != nil {
-		t.Fatal(err)
-	}
-	created, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("write = %d: %s", resp.StatusCode, created)
-	}
-	var result struct {
-		Record struct {
-			Actor struct{ ID string } `json:"actor"`
-		} `json:"record"`
-	}
-	if err := json.Unmarshal(created, &result); err != nil {
 		t.Fatalf("unmarshal %s: %v", created, err)
 	}
 	if result.Record.Actor.ID != "svc-boot" {
 		t.Fatalf("actor = %q, want the token's actor", result.Record.Actor.ID)
 	}
-	if resp, body := get("/v1/thing/x", "boot-writer"); resp.StatusCode != http.StatusOK {
-		t.Fatalf("read back = %d: %s", resp.StatusCode, body)
+	if status, body := get("/v1/thing/x", "boot-writer"); status != http.StatusOK {
+		t.Fatalf("read back = %d: %s", status, body)
 	}
 
 	// Graceful shutdown: cancelling the context drains and returns nil.
 	cancel()
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("Run = %v, want clean shutdown", err)
+	case runErr := <-done:
+		if runErr != nil {
+			t.Fatalf("Run = %v, want clean shutdown", runErr)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return after cancellation")
@@ -188,4 +185,17 @@ func TestRunRejectsBadCredentials(t *testing.T) {
 	if err := Run(t.Context(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil); err == nil {
 		t.Fatal("Run accepted an unknown role")
 	}
+}
+
+// createdBody is the part of a write's response the boot test reads.
+type createdBody struct {
+	Record createdRecord `json:"record"`
+}
+
+type createdRecord struct {
+	Actor createdActor `json:"actor"`
+}
+
+type createdActor struct {
+	ID string `json:"id"`
 }

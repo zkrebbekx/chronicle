@@ -7,7 +7,7 @@ import (
 )
 
 func TestAuthentication(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	cases := []struct {
 		name  string
@@ -30,7 +30,7 @@ func TestAuthentication(t *testing.T) {
 	}
 
 	// A malformed Authorization scheme is 401 too.
-	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/employee/alice", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, h.srv.URL+"/v1/employee/alice", http.NoBody)
 	req.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
 	resp, err := h.srv.Client().Do(req)
 	if err != nil {
@@ -45,7 +45,7 @@ func TestAuthentication(t *testing.T) {
 // TestRoleEnforcement walks every admin endpoint with the writer token and
 // expects 403, then confirms both roles can read and write where they should.
 func TestRoleEnforcement(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	adminOnly := []struct {
 		method, path string
@@ -95,7 +95,7 @@ func TestRoleEnforcement(t *testing.T) {
 // endpoint refuses a caller-supplied actor with an explanation, and refuses
 // caller-supplied transaction time the same way.
 func TestActorInBodyRejected(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	valid := `"validFrom":"2026-01-01T00:00:00Z"`
 	actorCases := []struct {
@@ -176,7 +176,7 @@ func TestActorInBodyRejected(t *testing.T) {
 
 // TestHealthEndpointsUnauthenticated: probes carry no tokens.
 func TestHealthEndpointsUnauthenticated(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	for _, path := range []string{"/healthz", "/readyz"} {
 		resp, body := h.request("GET", path, "", nil)
 		wantStatus(t, resp, body, http.StatusOK)
@@ -191,7 +191,7 @@ func TestHealthEndpointsUnauthenticated(t *testing.T) {
 // TestOpenAPI: authenticated, YAML, and truthful — every routed v1 path and
 // the health endpoints appear in the spec.
 func TestOpenAPI(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	resp, body := h.request("GET", "/v1/openapi.yaml", "", nil)
 	wantError(t, resp, body, http.StatusUnauthorized, "unauthorized")
@@ -229,7 +229,7 @@ func TestOpenAPI(t *testing.T) {
 
 // TestQueryOnlyNeedsAnyRole double-checks /v1/records is not admin-gated.
 func TestQueryOnlyNeedsAnyRole(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	resp, body := h.request("GET", "/v1/records", writerToken, nil)
 	wantStatus(t, resp, body, http.StatusOK)
 	var page recordsResponse

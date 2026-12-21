@@ -5,10 +5,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zkrebbekx/chronicle"
 )
 
 func TestHoldLifecycle(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	// Place, with a backdated effective instant — the shape FRCP 37(e)
 	// requires — and scope to one kind.
@@ -87,7 +89,7 @@ func TestHoldLifecycle(t *testing.T) {
 }
 
 func TestRetentionSweep(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	// Two versions: the first becomes superseded and thus sweep-eligible.
 	resp, body := h.request("POST", "/v1/employee/vic/records", writerToken,
@@ -184,7 +186,7 @@ func TestRetentionSweep(t *testing.T) {
 }
 
 func TestCryptoShredding(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	// A record written for a subject reads back as plaintext while the key
 	// lives.
@@ -217,7 +219,7 @@ func TestCryptoShredding(t *testing.T) {
 	wantStatus(t, resp, body, http.StatusOK)
 	var destroyed map[string]any
 	decode(t, body, &destroyed)
-	if destroyed["destroyed"] != true || destroyed["subject"] != "subject-p7" {
+	if ok, _ := destroyed["destroyed"].(bool); !ok || destroyed["subject"] != "subject-p7" {
 		t.Fatalf("destroy response = %s", body)
 	}
 	note, _ := destroyed["note"].(string)
@@ -253,7 +255,7 @@ func TestCryptoShredding(t *testing.T) {
 }
 
 func TestChainVerification(t *testing.T) {
-	h := newHarness(t, true) // chaining on
+	h := newHarness(t, chronicle.WithChaining()) // chaining on
 
 	resp, body := h.request("POST", "/v1/device/d-1/records", writerToken,
 		putBody(`{"fw":"1.0"}`, "2026-01-01T00:00:00Z"))
@@ -294,7 +296,7 @@ func TestChainVerification(t *testing.T) {
 // answers verify — an auditor reading what writers chained — but entities
 // written unchained report no_chain.
 func TestChainVerifyWithoutChaining(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	resp, body := h.request("POST", "/v1/device/d-2/records", writerToken,
 		putBody(`{"fw":"1.0"}`, "2026-01-01T00:00:00Z"))
 	wantStatus(t, resp, body, http.StatusCreated)

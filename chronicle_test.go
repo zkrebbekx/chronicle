@@ -1370,9 +1370,7 @@ func TestConcurrentWrites(t *testing.T) {
 		errCh := make(chan error, writers*perWriter)
 
 		for w := range writers {
-			wg.Add(1)
-			go func(w int) {
-				defer wg.Done()
+			wg.Go(func() {
 				for i := range perWriter {
 					id := fmt.Sprintf("e-%d", i%entities)
 					from := t0().AddDate(0, 0, (w*perWriter+i)%90)
@@ -1386,7 +1384,7 @@ func TestConcurrentWrites(t *testing.T) {
 						return
 					}
 				}
-			}(w)
+			})
 		}
 
 		// Concurrent readers, so that the race detector sees reads racing

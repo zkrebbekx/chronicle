@@ -21,7 +21,7 @@ import (
 // CHRONICLE_TEST_DSN and skipping cleanly without it. Each test isolates in
 // its own schema, dropped afterwards, mirroring pgstore's own suite.
 
-func pgHarness(t *testing.T, chaining bool) *struct {
+func pgHarness(t *testing.T, opts ...chronicle.Option) *struct {
 	srv *httptest.Server
 	log *chronicle.Log
 } {
@@ -35,7 +35,7 @@ func pgHarness(t *testing.T, chaining bool) *struct {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	ctx := context.Background()
+	ctx := t.Context()
 	err = db.PingContext(ctx)
 	if err != nil {
 		t.Fatalf("ping: %v", err)
@@ -47,9 +47,10 @@ func pgHarness(t *testing.T, chaining bool) *struct {
 		t.Fatalf("create schema: %v", err)
 	}
 	t.Cleanup(func() {
-		_, err = db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`)
-		if err != nil {
-			t.Errorf("drop schema: %v", err)
+		// t.Context() is already cancelled when cleanups run.
+		_, dropErr := db.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
+		if dropErr != nil {
+			t.Errorf("drop schema: %v", dropErr)
 		}
 	})
 
@@ -65,14 +66,12 @@ func pgHarness(t *testing.T, chaining bool) *struct {
 	if err != nil {
 		t.Fatalf("pgstore.NewKeyring: %v", err)
 	}
-	if err := keyring.Migrate(ctx); err != nil {
+	err = keyring.Migrate(ctx)
+	if err != nil {
 		t.Fatalf("migrate keyring: %v", err)
 	}
 
-	opts := []chronicle.Option{chronicle.WithKeyring(keyring)}
-	if chaining {
-		opts = append(opts, chronicle.WithChaining())
-	}
+	opts = append([]chronicle.Option{chronicle.WithKeyring(keyring)}, opts...)
 	log := chronicle.NewLog(store, opts...)
 	srv := httptest.NewServer(NewHandler(Deps{
 		Log:     log,
@@ -92,7 +91,7 @@ func pgHarness(t *testing.T, chaining bool) *struct {
 // TestPGBitemporalFlagship is the flagship scenario against the real store:
 // put, retroactive correct, read pinned to the original belief.
 func TestPGBitemporalFlagship(t *testing.T) {
-	h := pgHarness(t, false)
+	h := pgHarness(t)
 
 	resp, body := doRequest(t, h.srv, "POST", "/v1/employee/alice/records", writerToken,
 		putBody(`{"salary":50000}`, "2026-03-01T00:00:00Z"))
@@ -142,7 +141,7 @@ func TestPGBitemporalFlagship(t *testing.T) {
 // assertion and the correction, each attributed and stamped from the database
 // clock.
 func TestPGFieldHistoryFlagship(t *testing.T) {
-	h := pgHarness(t, false)
+	h := pgHarness(t)
 
 	resp, body := doRequest(t, h.srv, "POST", "/v1/employee/frank/records", writerToken,
 		putBody(`{"salary":50000,"title":"Engineer"}`, "2026-03-01T00:00:00Z"))
@@ -193,7 +192,7 @@ func TestPGFieldHistoryFlagship(t *testing.T) {
 // TestPGCursorPassThrough: the HTTP pagination walk equals the library walk
 // with keyset pagination pushed down into SQL.
 func TestPGCursorPassThrough(t *testing.T) {
-	h := pgHarness(t, false)
+	h := pgHarness(t)
 	ctx := t.Context()
 
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -260,7 +259,7 @@ func TestPGCursorPassThrough(t *testing.T) {
 // TestPGComplianceRoundTrip: holds, retention with withholding, shredding and
 // chain verification against the real store in one flow.
 func TestPGComplianceRoundTrip(t *testing.T) {
-	h := pgHarness(t, true) // chaining on
+	h := pgHarness(t, chronicle.WithChaining()) // chaining on
 
 	// Two versions so one is superseded and sweepable.
 	resp, body := doRequest(t, h.srv, "POST", "/v1/patient/p1/records", writerToken, map[string]any{

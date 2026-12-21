@@ -233,6 +233,12 @@ linters:
         linters:
           - gochecknoglobals
         text: "^SystemClock is a global variable"
+      # Test data holds placeholder tokens and DSNs for local or
+      # unreachable databases. None of them is a real credential.
+      - path: _test\.go
+        linters:
+          - gosec
+        text: "^G101:"
       # Test helpers take their context from t.Context(). contextcheck wants
       # it passed down as a parameter, which adds nothing in a test: both are
       # the same context.

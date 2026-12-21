@@ -212,9 +212,7 @@ func TestConcurrentWriters(t *testing.T) {
 		var wg sync.WaitGroup
 		errCh := make(chan error, writers*each)
 		for w := range writers {
-			wg.Add(1)
-			go func(w int) {
-				defer wg.Done()
+			wg.Go(func() {
 				l := chronicle.NewLog(store)
 				for i := range each {
 					entity := fmt.Sprintf("e%d", (w*each+i)%entities)
@@ -226,7 +224,7 @@ func TestConcurrentWriters(t *testing.T) {
 						return
 					}
 				}
-			}(w)
+			})
 		}
 		wg.Wait()
 		close(errCh)

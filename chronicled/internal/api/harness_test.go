@@ -56,15 +56,13 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-func newHarness(t *testing.T, chaining bool) *harness {
+// newHarness serves a log over a MemStore. The log always has a keyring;
+// opts adds to it.
+func newHarness(t *testing.T, opts ...chronicle.Option) *harness {
 	t.Helper()
 	store := chronicle.NewMemStore()
 	keyring := chronicle.NewMemKeyring()
-	opts := []chronicle.Option{chronicle.WithKeyring(keyring)}
-	if chaining {
-		opts = append(opts, chronicle.WithChaining())
-	}
-	log := chronicle.NewLog(store, opts...)
+	log := chronicle.NewLog(store, append([]chronicle.Option{chronicle.WithKeyring(keyring)}, opts...)...)
 	handler := NewHandler(Deps{
 		Log:     log,
 		Store:   store,
@@ -79,12 +77,12 @@ func newHarness(t *testing.T, chaining bool) *harness {
 
 // request performs one HTTP call. body may be nil, a raw string, or a value
 // to marshal as JSON. An empty token sends no Authorization header.
-func (h *harness) request(method, path, token string, body any) (response, []byte) {
+func (h *harness) request(method, path, token string, body any) (resp response, respBody []byte) {
 	h.t.Helper()
 	return doRequest(h.t, h.srv, method, path, token, body)
 }
 
-func doRequest(t *testing.T, srv *httptest.Server, method, path, token string, body any) (response, []byte) {
+func doRequest(t *testing.T, srv *httptest.Server, method, path, token string, body any) (resp response, respBody []byte) {
 	t.Helper()
 	var rdr io.Reader
 	switch b := body.(type) {
@@ -98,7 +96,7 @@ func doRequest(t *testing.T, srv *httptest.Server, method, path, token string, b
 		}
 		rdr = bytes.NewReader(buf)
 	}
-	req, err := http.NewRequest(method, srv.URL+path, rdr)
+	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, rdr)
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}
@@ -108,16 +106,16 @@ func doRequest(t *testing.T, srv *httptest.Server, method, path, token string, b
 	if rdr != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := srv.Client().Do(req)
+	httpResp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(resp.Body)
+	defer func() { _ = httpResp.Body.Close() }()
+	data, err := io.ReadAll(httpResp.Body)
 	if err != nil {
 		t.Fatalf("read response body: %v", err)
 	}
-	return response{StatusCode: resp.StatusCode, Header: resp.Header}, data
+	return response{StatusCode: httpResp.StatusCode, Header: httpResp.Header}, data
 }
 
 // response is the part of an HTTP response a test reads besides the body.

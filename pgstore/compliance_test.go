@@ -27,7 +27,7 @@ func newKeyring(t fixtureT, db *sql.DB) *pgstore.Keyring {
 		t.Fatalf("creating schema %s: %v", schema, err)
 	}
 	t.Cleanup(func() {
-		if _, err := db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`); err != nil {
+		if _, err := db.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`); err != nil {
 			t.Errorf("dropping schema %s: %v", schema, err)
 		}
 	})
@@ -380,7 +380,7 @@ func TestComplianceSadPaths(t *testing.T) {
 		if _, err := db.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`); err != nil {
 			t.Fatalf("creating schema: %v", err)
 		}
-		t.Cleanup(func() { _, _ = db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`) })
+		t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`) })
 
 		store := attach(t, db, schema)
 		k, err := pgstore.NewKeyring(db, pgstore.WithSchema(schema))

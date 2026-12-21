@@ -19,7 +19,7 @@ var (
 // TestRoutingErrorsAreJSON: the error contract holds even for requests the
 // mux itself rejects — unknown paths and wrong methods.
 func TestRoutingErrorsAreJSON(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	// Unknown path outside /v1: 404 JSON, no auth involved.
 	resp, body := h.request("GET", "/nope", "", nil)

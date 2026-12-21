@@ -102,7 +102,7 @@ func newStoreNamed(t fixtureT, db *sql.DB) (*pgstore.Store, string) {
 		t.Fatalf("creating schema %s: %v", schema, err)
 	}
 	t.Cleanup(func() {
-		if _, err := db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`); err != nil {
+		if _, err := db.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`); err != nil {
 			t.Errorf("dropping schema %s: %v", schema, err)
 		}
 	})

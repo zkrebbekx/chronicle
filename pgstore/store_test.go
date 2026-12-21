@@ -264,7 +264,7 @@ func TestMigrate(t *testing.T) {
 			t.Fatalf("creating schema %s: %v", schema, err)
 		}
 		t.Cleanup(func() {
-			if _, err := db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`); err != nil {
+			if _, err := db.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`); err != nil {
 				t.Errorf("dropping schema %s: %v", schema, err)
 			}
 		})
@@ -274,9 +274,7 @@ func TestMigrate(t *testing.T) {
 			start := make(chan struct{})
 			var wg sync.WaitGroup
 			for w := range workers {
-				wg.Add(1)
-				go func(w int) {
-					defer wg.Done()
+				wg.Go(func() {
 					store, err := pgstore.New(db, pgstore.WithSchema(schema))
 					if err != nil {
 						errs[w] = err
@@ -284,7 +282,7 @@ func TestMigrate(t *testing.T) {
 					}
 					<-start // line the replicas up so they genuinely collide
 					errs[w] = store.Migrate(ctx)
-				}(w)
+				})
 			}
 			close(start)
 			wg.Wait()

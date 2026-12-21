@@ -436,9 +436,7 @@ func TestMemStore(t *testing.T) {
 		errCh := make(chan error, 64)
 
 		for w := range 6 {
-			wg.Add(1)
-			go func(w int) {
-				defer wg.Done()
+			wg.Go(func() {
 				for i := range 50 {
 					id := RecordID(fmt.Sprintf("w%d-%d", w, i))
 					_, err := s.Apply(t.Context(), ApplyRequest{TxAt: t2(), Plan: StaticWrite(Write{
@@ -452,7 +450,7 @@ func TestMemStore(t *testing.T) {
 						return
 					}
 				}
-			}(w)
+			})
 		}
 		for range 4 {
 			wg.Go(func() {

@@ -27,7 +27,7 @@ func seedCorrectedSalary(t *testing.T, h *harness, entity string) (firstTx, corr
 // TestFieldHistoryHTTP is the flagship end-to-end: how our belief about the
 // March salary changed over transaction time, and who changed it.
 func TestFieldHistoryHTTP(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	firstTx, corrTx := seedCorrectedSalary(t, h, "alice")
 
 	march := "2026-03-15T00:00:00Z"
@@ -73,7 +73,7 @@ func TestFieldHistoryHTTP(t *testing.T) {
 }
 
 func TestFieldHistoryDescendingHTTP(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	_, corrTx := seedCorrectedSalary(t, h, "bob")
 
 	resp, body := h.request("GET",
@@ -89,7 +89,7 @@ func TestFieldHistoryDescendingHTTP(t *testing.T) {
 }
 
 func TestFieldHistoryNullTombstoneHTTP(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	resp, body := h.request("POST", "/v1/employee/carol/records", writerToken,
 		putBody(`{"salary":50000}`, "2026-03-01T00:00:00Z"))
 	wantStatus(t, resp, body, http.StatusCreated)
@@ -118,7 +118,7 @@ func TestFieldHistoryNullTombstoneHTTP(t *testing.T) {
 }
 
 func TestFieldHistoryValidationHTTP(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	resp, body := h.request("POST", "/v1/employee/dave/records", writerToken,
 		putBody(`{"salary":50000}`, "2026-03-01T00:00:00Z"))
 	wantStatus(t, resp, body, http.StatusCreated)

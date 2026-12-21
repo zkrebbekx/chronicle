@@ -14,7 +14,7 @@ import (
 // passing each returned cursor back opaquely, visits exactly the records a
 // direct library walk visits, in the same order.
 func TestCursorPassThrough(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	ctx := t.Context()
 
 	// Seed through the library directly — same store the server writes.
@@ -89,7 +89,7 @@ func TestCursorPassThrough(t *testing.T) {
 }
 
 func TestQueryFilters(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	// Two kinds, one correction, via HTTP.
 	resp, body := h.request("POST", "/v1/order/o-1/records", writerToken,
@@ -142,12 +142,12 @@ func TestQueryFilters(t *testing.T) {
 	// Descending flips the order.
 	asc, desc := get("kind=order"), get("kind=order&descending=true")
 	if asc.Records[0].ID != desc.Records[len(desc.Records)-1].ID {
-		t.Fatalf("descending is not the reverse of ascending")
+		t.Fatal("descending is not the reverse of ascending")
 	}
 }
 
 func TestQueryLimitBounds(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	resp, body := h.request("GET", "/v1/records?limit=1001", writerToken, nil)
 	wantError(t, resp, body, http.StatusBadRequest, "invalid_argument")
@@ -168,7 +168,7 @@ func TestQueryLimitBounds(t *testing.T) {
 		"validAt=then", "txAt=then", "validFrom=then", "validTo=then",
 		"txFrom=then", "txTo=then",
 	} {
-		resp, body := h.request("GET", "/v1/records?"+qs, writerToken, nil)
+		resp, body = h.request("GET", "/v1/records?"+qs, writerToken, nil)
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("?%s: status = %d, want 400; body: %s", qs, resp.StatusCode, body)
 		}

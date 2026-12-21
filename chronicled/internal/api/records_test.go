@@ -9,7 +9,7 @@ import (
 )
 
 // putBody is the canonical minimal write.
-func putBody(data string, validFrom string) map[string]any {
+func putBody(data, validFrom string) map[string]any {
 	return map[string]any{
 		"data":      json.RawMessage(data),
 		"validFrom": validFrom,
@@ -21,7 +21,7 @@ func putBody(data string, validFrom string) map[string]any {
 // that uni-temporal systems get wrong — with transaction time pinned to the
 // original belief, the original data comes back.
 func TestBitemporalFlagship(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	// Salary asserted effective 1 March.
 	resp, body := h.request("POST", "/v1/employee/alice/records", writerToken,
@@ -96,7 +96,7 @@ func TestBitemporalFlagship(t *testing.T) {
 }
 
 func TestHistoryFiltersAndTimeline(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	resp, body := h.request("POST", "/v1/employee/bob/records", writerToken,
 		putBody(`{"salary":10}`, "2026-01-01T00:00:00Z"))
@@ -176,7 +176,7 @@ func TestHistoryFiltersAndTimeline(t *testing.T) {
 }
 
 func TestWriteValidation(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	path := "/v1/employee/carol/records"
 
 	cases := []struct {
@@ -218,7 +218,7 @@ func TestWriteValidation(t *testing.T) {
 }
 
 func TestValidToNullMeansUnbounded(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	// Explicit null and absent validTo mean the same thing: unbounded.
 	resp, body := h.request("POST", "/v1/employee/dave/records", writerToken,
@@ -235,7 +235,7 @@ func TestValidToNullMeansUnbounded(t *testing.T) {
 }
 
 func TestGetNotFoundCarriesCoordinates(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	resp, body := h.request("GET", "/v1/employee/ghost", writerToken, nil)
 	eb := wantError(t, resp, body, http.StatusNotFound, "not_found")
 	detail, ok := eb.Detail.(map[string]any)
@@ -252,7 +252,7 @@ func TestGetNotFoundCarriesCoordinates(t *testing.T) {
 }
 
 func TestBadQueryTimestamps(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	for _, path := range []string{
 		"/v1/employee/x?validAt=nope",
 		"/v1/employee/x?txAt=nope",
@@ -273,7 +273,7 @@ func TestBadQueryTimestamps(t *testing.T) {
 }
 
 func TestDiffAcrossMissingSides(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 
 	// No state at either point: 404.
 	resp, body := h.request("GET", "/v1/employee/eve/diff", writerToken, nil)
