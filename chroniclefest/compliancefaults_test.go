@@ -28,6 +28,7 @@ type entityRef struct{ kind, id string }
 // with it.
 type deleteTakesEntity struct {
 	base
+
 	gone map[entityRef]bool
 }
 
@@ -118,6 +119,7 @@ func (s *holdsVanish) PlaceHold(_ context.Context, h chronicle.Hold) (chronicle.
 // listing, destroying the audit trail of the control.
 type releaseDeletesHold struct {
 	base
+
 	released map[string]bool
 }
 
@@ -181,6 +183,7 @@ func (k unstableKeys) Key(ctx context.Context, subject string) ([]byte, error) {
 // key would shred every subject — or, as implemented, none.
 type sharedKey struct {
 	chronicle.Keyring
+
 	shared []byte
 }
 

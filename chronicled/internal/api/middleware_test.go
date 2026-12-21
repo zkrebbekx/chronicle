@@ -73,9 +73,11 @@ type storeOnly struct{ inner *chronicle.MemStore }
 func (s storeOnly) Apply(ctx context.Context, req chronicle.ApplyRequest) (t time.Time, err error) {
 	return s.inner.Apply(ctx, req)
 }
+
 func (s storeOnly) Get(ctx context.Context, q chronicle.GetQuery) (*chronicle.Record, error) {
 	return s.inner.Get(ctx, q)
 }
+
 func (s storeOnly) Query(ctx context.Context, q chronicle.Query) ([]chronicle.Record, chronicle.Cursor, error) {
 	return s.inner.Query(ctx, q)
 }

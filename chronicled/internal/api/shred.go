@@ -24,8 +24,10 @@ const destroyKeyNote = "destroying the key renders this subject's encrypted hist
 // chronicle.Keyring).
 func (s *Server) handleDestroyKey(w http.ResponseWriter, r *http.Request) {
 	if s.keyring == nil {
-		s.respondError(w, r, &Error{Status: http.StatusNotImplemented, Code: "no_keyring",
-			Message: "this deployment has no keyring configured; subject encryption and key destruction are unavailable"})
+		s.respondError(w, r, &Error{
+			Status: http.StatusNotImplemented, Code: "no_keyring",
+			Message: "this deployment has no keyring configured; subject encryption and key destruction are unavailable",
+		})
 		return
 	}
 	subject := r.PathValue("subject")

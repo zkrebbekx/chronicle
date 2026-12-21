@@ -12,6 +12,7 @@ import (
 	"net/http"
 
 	"github.com/zkrebbekx/chronicle"
+
 	"github.com/zkrebbekx/chronicle/chronicled/internal/auth"
 )
 

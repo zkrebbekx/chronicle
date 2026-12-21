@@ -1,7 +1,6 @@
 package chronicle
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +30,7 @@ func render(v any) string {
 }
 
 func TestDiff(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given two states of an entity", func(t *testing.T) {
 		cases := []struct {

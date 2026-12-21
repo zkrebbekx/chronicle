@@ -14,12 +14,12 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver; pgstore imports none itself
-
 	"github.com/zkrebbekx/chronicle"
+	"github.com/zkrebbekx/chronicle/pgstore"
+
 	"github.com/zkrebbekx/chronicle/chronicled/internal/api"
 	"github.com/zkrebbekx/chronicle/chronicled/internal/auth"
 	"github.com/zkrebbekx/chronicle/chronicled/internal/config"
-	"github.com/zkrebbekx/chronicle/pgstore"
 )
 
 // Run starts chronicled and serves until ctx is cancelled — which main wires

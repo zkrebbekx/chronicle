@@ -97,8 +97,7 @@ func mapError(err error) (status int, code string, ok bool) {
 // coordinates worth returning — currently the not-found lookup, whose
 // resolved bitemporal point tells the caller exactly what was asked.
 func errorDetail(err error) any {
-	var nf *chronicle.NotFoundError
-	if errors.As(err, &nf) {
+	if nf, ok := errors.AsType[*chronicle.NotFoundError](err); ok {
 		return map[string]string{
 			"kind":     nf.Kind,
 			"entityId": nf.EntityID,
@@ -115,8 +114,7 @@ func errorDetail(err error) any {
 // server-side and reported as a generic "internal" without the underlying
 // message, which may name tables, constraints or hosts.
 func (s *Server) respondError(w http.ResponseWriter, r *http.Request, err error) {
-	var apiErr *Error
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*Error](err); ok {
 		writeJSON(w, apiErr.Status, errorBody{Error: apiErr.Message, Code: apiErr.Code, Detail: apiErr.Detail})
 		return
 	}

@@ -1,7 +1,6 @@
 package chronicle
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -43,7 +42,7 @@ func (r *rng) intn(n int) int {
 // range would almost always be disjoint and exercise nothing.
 var grid = func() []time.Time {
 	out := make([]time.Time, 0, 9)
-	for k := 0; k < 9; k++ {
+	for k := range 9 {
 		out = append(out, t0.AddDate(0, 0, 30*k))
 	}
 	return out
@@ -85,7 +84,7 @@ func (r *rng) randomInterval() Interval {
 // record for the entity.
 func coveredProbes(t *testing.T, l *Log, entityID string) map[time.Time]bool {
 	t.Helper()
-	recs, err := l.History(context.Background(), employee, entityID, CurrentOnly())
+	recs, err := l.History(t.Context(), employee, entityID, CurrentOnly())
 	if err != nil {
 		t.Fatalf("History failed: %v", err)
 	}
@@ -117,7 +116,7 @@ func TestPropertyInvariantsHoldOverRandomSequences(t *testing.T) {
 
 	for _, seed := range seeds {
 		t.Run(fmt.Sprintf("given a randomised write sequence from seed %#x", seed), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			r := newRNG(seed)
 			clock := NewFixedClock(t0)
 			store := NewMemStore()
@@ -134,11 +133,11 @@ func TestPropertyInvariantsHoldOverRandomSequences(t *testing.T) {
 
 			var writes, rejected int
 
-			for step := 0; step < steps; step++ {
+			for step := range steps {
 				entity := entities[r.intn(len(entities))]
 				iv := r.randomInterval()
 				actor := Actor{ID: fmt.Sprintf("actor-%d", r.intn(3))}
-				data := []byte(fmt.Sprintf(`{"step":%d}`, step))
+				data := fmt.Appendf(nil, `{"step":%d}`, step)
 
 				// Advance the clock sometimes but not always, so that runs of
 				// writes share a wall-clock instant and the ratchet is
@@ -253,7 +252,7 @@ func FuzzPutSequence(f *testing.F) {
 		if len(in) == 0 {
 			return
 		}
-		ctx := context.Background()
+		ctx := t.Context()
 		clock := NewFixedClock(t0)
 		store := NewMemStore()
 		l := NewLog(store, WithClock(clock))

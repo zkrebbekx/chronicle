@@ -41,6 +41,7 @@
 package chroniclefest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -76,6 +77,10 @@ type T interface {
 	// Run runs f as a subtest, reporting whether it passed. A failure inside f
 	// must not abort the caller.
 	Run(name string, f func(T)) bool
+	// Context returns the context the suite passes to every store call, as
+	// [testing.T.Context] does: it is canceled just before Cleanup functions
+	// run.
+	Context() context.Context
 }
 
 // Wrap adapts a *testing.T to [T]. The only thing needing adaptation is Run,
@@ -169,7 +174,7 @@ func RunLogT(t T, newStore Factory) {
 
 func runStore(t T, newStore Factory) {
 	t.Run("given an empty store", func(t T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		s := newStore(t)
 
 		t.Run("when a record is looked up", func(t T) {
@@ -219,7 +224,7 @@ func runStore(t T, newStore Factory) {
 	})
 
 	t.Run("given a store holding one fully populated record", func(t T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		s := newStore(t)
 		want := chronicle.Record{
 			ID:        "r-full",
@@ -310,7 +315,7 @@ func runStore(t T, newStore Factory) {
 	})
 
 	t.Run("given a record whose valid bounds are not on a day boundary", func(t T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		s := newStore(t)
 		from, to := offGrid, offGrid.Add(61*time.Second)
 		tx := apply(t, s, chronicle.ApplyRequest{TxAt: jan, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
@@ -346,7 +351,7 @@ func runStore(t T, newStore Factory) {
 	})
 
 	t.Run("given a record inserted carrying a transaction time of its own", func(t T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		s := newStore(t)
 		// A caller who could choose this could make the log appear to have
 		// known something before it did, which is the one thing the
@@ -391,7 +396,7 @@ func runStore(t T, newStore Factory) {
 			})
 			t.Run("then it covers every instant on the valid axis", func(t T) {
 				for _, at := range []time.Time{jan.AddDate(-100, 0, 0), mar, jun.AddDate(100, 0, 0)} {
-					if _, err := s.Get(context.Background(), chronicle.GetQuery{
+					if _, err := s.Get(t.Context(), chronicle.GetQuery{
 						Kind: employee, EntityID: "e1", ValidAt: at, TxAt: tx,
 					}); err != nil {
 						t.Fatalf("Get at %s = %v; an unbounded record covers all of valid time", at, err)
@@ -418,7 +423,8 @@ func runStore(t T, newStore Factory) {
 			Insert: []chronicle.Record{{
 				ID: "r2", Kind: employee, EntityID: "e1", Data: []byte("v2"),
 				ValidFrom: feb, ValidTo: apr, Actor: bob, Intent: chronicle.IntentCorrection,
-			}}})})
+			}},
+		})})
 
 		t.Run("when the transaction axis is walked", func(t T) {
 			t.Run("then the two instants are distinct and ordered", func(t T) {
@@ -471,8 +477,9 @@ func runStore(t T, newStore Factory) {
 
 		t.Run("when it is repeated", func(t T) {
 			t.Run("then it is idempotent", func(t T) {
-				if _, err := s.Apply(context.Background(), chronicle.ApplyRequest{TxAt: closed.Add(time.Hour), Plan: chronicle.StaticWrite(chronicle.Write{
-					Supersede: []chronicle.RecordID{"r1"}})}); err != nil {
+				if _, err := s.Apply(t.Context(), chronicle.ApplyRequest{TxAt: closed.Add(time.Hour), Plan: chronicle.StaticWrite(chronicle.Write{
+					Supersede: []chronicle.RecordID{"r1"},
+				})}); err != nil {
 					t.Fatalf("repeated supersession = %v; want nil", err)
 				}
 				if got := byID(t, s, "r1").TxTo; !got.Equal(closed) {
@@ -484,8 +491,9 @@ func runStore(t T, newStore Factory) {
 
 		t.Run("when it names a record that does not exist", func(t T) {
 			t.Run("then it is not an error", func(t T) {
-				if _, err := s.Apply(context.Background(), chronicle.ApplyRequest{TxAt: closed.Add(time.Hour), Plan: chronicle.StaticWrite(chronicle.Write{
-					Supersede: []chronicle.RecordID{"no-such-record"}})}); err != nil {
+				if _, err := s.Apply(t.Context(), chronicle.ApplyRequest{TxAt: closed.Add(time.Hour), Plan: chronicle.StaticWrite(chronicle.Write{
+					Supersede: []chronicle.RecordID{"no-such-record"},
+				})}); err != nil {
 					t.Fatalf("supersession of an unknown ID = %v; want nil", err)
 				}
 			})
@@ -501,14 +509,16 @@ func runStore(t T, newStore Factory) {
 			Supersede: []chronicle.RecordID{"r1"},
 			Insert: []chronicle.Record{{
 				ID: "r2", Kind: employee, EntityID: "e1", Data: []byte("v2"), ValidFrom: feb, ValidTo: apr, Actor: bob,
-			}}})})
+			}},
+		})})
 
 		t.Run("when the stale half of the split is applied", func(t T) {
-			_, err := s.Apply(context.Background(), chronicle.ApplyRequest{TxAt: tx1.Add(2 * time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
+			_, err := s.Apply(t.Context(), chronicle.ApplyRequest{TxAt: tx1.Add(2 * time.Second), Plan: chronicle.StaticWrite(chronicle.Write{
 				Supersede: []chronicle.RecordID{"r1"},
 				Insert: []chronicle.Record{{
 					ID: "r3", Kind: employee, EntityID: "e1", Data: []byte("v3"), ValidFrom: feb, ValidTo: apr, Actor: alice,
-				}}})})
+				}},
+			})})
 			t.Run("then the store reports a conflict", func(t T) {
 				if !errors.Is(err, chronicle.ErrConflict) {
 					t.Fatalf("Apply = %v; want ErrConflict — applying half a split against a "+
@@ -536,7 +546,7 @@ func runStore(t T, newStore Factory) {
 		t.Run("when the second insertion arrives", func(t T) {
 			dup := rec
 			dup.Data = []byte("overwritten")
-			if _, err := s.Apply(context.Background(), chronicle.ApplyRequest{TxAt: tx, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{dup}})}); err != nil {
+			if _, err := s.Apply(t.Context(), chronicle.ApplyRequest{TxAt: tx, Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{dup}})}); err != nil {
 				t.Fatalf("re-inserting an existing ID = %v; want nil", err)
 			}
 			t.Run("then the original is kept, because a log is append-only", func(t T) {
@@ -586,7 +596,8 @@ func seedFilterFixture(t T, newStore Factory) filterFixture {
 		Supersede: []chronicle.RecordID{"c"},
 		Insert: []chronicle.Record{
 			{ID: "d", Kind: invoice, EntityID: "i1", Data: []byte("d"), ValidFrom: apr, Actor: bob, Intent: chronicle.IntentAssert},
-		}})})
+		},
+	})})
 	return filterFixture{store: s, tx1: tx1, tx2: tx2}
 }
 
@@ -686,7 +697,7 @@ func runPagination(t T, newStore Factory) {
 		// default for an ascending sort. Without these rows the two orders agree
 		// on this fixture and the bug is invisible.
 		var batch []chronicle.Record
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			var validFrom time.Time
 			if i%4 != 3 {
 				validFrom = feb.AddDate(0, i%3, 0)
@@ -704,7 +715,7 @@ func runPagination(t T, newStore Factory) {
 
 		// A second generation at a later instant, so the leading key varies too.
 		var second []chronicle.Record
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			second = append(second, chronicle.Record{
 				ID:        chronicle.RecordID(fmt.Sprintf("g2-%02d", i)),
 				Kind:      invoice,
@@ -770,7 +781,7 @@ func runPagination(t T, newStore Factory) {
 
 		t.Run("when a page is requested that exactly exhausts the result set", func(t T) {
 			t.Run("then no cursor is offered, so callers need no trailing empty page", func(t T) {
-				_, cursor, err := s.Query(context.Background(), chronicle.Query{Limit: 17})
+				_, cursor, err := s.Query(t.Context(), chronicle.Query{Limit: 17})
 				if err != nil {
 					t.Fatalf("Query failed: %v", err)
 				}
@@ -781,12 +792,12 @@ func runPagination(t T, newStore Factory) {
 		})
 
 		t.Run("when a cursor from an ascending scan is reused", func(t T) {
-			page, cursor, err := s.Query(context.Background(), chronicle.Query{Limit: 4})
+			page, cursor, err := s.Query(t.Context(), chronicle.Query{Limit: 4})
 			if err != nil {
 				t.Fatalf("Query failed: %v", err)
 			}
 			t.Run("then it resumes strictly after the last record of the page", func(t T) {
-				next, _, err := s.Query(context.Background(), chronicle.Query{Limit: 4, After: cursor})
+				next, _, err := s.Query(t.Context(), chronicle.Query{Limit: 4, After: cursor})
 				if err != nil {
 					t.Fatalf("Query failed: %v", err)
 				}
@@ -808,7 +819,7 @@ func runPagination(t T, newStore Factory) {
 func runQueryValidation(t T, newStore Factory) {
 	t.Run("given a malformed query", func(t T) {
 		s := newStore(t)
-		ctx := context.Background()
+		ctx := t.Context()
 
 		t.Run("when its valid range is inverted", func(t T) {
 			t.Run("then it is rejected before any rows are read", func(t T) {
@@ -856,7 +867,7 @@ func runQueryValidation(t T, newStore Factory) {
 
 	t.Run("given a cancelled context", func(t T) {
 		s := newStore(t)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
 		t.Run("when the store is used", func(t T) {
@@ -886,7 +897,7 @@ func runQueryValidation(t T, newStore Factory) {
 
 func runLog(t T, newStore Factory) {
 	t.Run("given a log over the store", func(t T) {
-		ctx := context.Background()
+		ctx := t.Context()
 
 		t.Run("when a fact is asserted and then contradicted over part of its range", func(t T) {
 			s := newStore(t)
@@ -1058,10 +1069,10 @@ func runLog(t T, newStore Factory) {
 		t.Run("when an entity accumulates many overlapping writes", func(t T) {
 			s := newStore(t)
 			l := chronicle.NewLog(s)
-			for i := 0; i < 12; i++ {
+			for i := range 12 {
 				from := feb.AddDate(0, i%5, 0)
 				to := from.AddDate(0, 2, 0)
-				if _, err := l.Put(ctx, employee, "e1", []byte(fmt.Sprintf(`{"n":%d}`, i)), from, to, alice); err != nil {
+				if _, err := l.Put(ctx, employee, "e1", fmt.Appendf(nil, `{"n":%d}`, i), from, to, alice); err != nil {
 					t.Fatalf("Put %d failed: %v", i, err)
 				}
 			}
@@ -1115,7 +1126,7 @@ func runLog(t T, newStore Factory) {
 // answers on every store. Transaction instants come from the writes' own
 // results, never assumed, so a store that assigns its own tx time is fine.
 func runFieldHistory(t T, newStore Factory) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("when a field is asserted then retroactively corrected", func(t T) {
 		s := newStore(t)
@@ -1229,7 +1240,7 @@ func runFieldHistory(t T, newStore Factory) {
 // which is the only transaction timestamp the suite is entitled to assume.
 func apply(t T, s chronicle.Store, req chronicle.ApplyRequest) time.Time {
 	t.Helper()
-	tx, err := s.Apply(context.Background(), req)
+	tx, err := s.Apply(t.Context(), req)
 	if err != nil {
 		t.Fatalf("Apply failed: %v", err)
 	}
@@ -1241,7 +1252,7 @@ func apply(t T, s chronicle.Store, req chronicle.ApplyRequest) time.Time {
 
 func mustGet(t T, s chronicle.Store, q chronicle.GetQuery) *chronicle.Record {
 	t.Helper()
-	rec, err := s.Get(context.Background(), q)
+	rec, err := s.Get(t.Context(), q)
 	if err != nil {
 		t.Fatalf("Get(%+v) failed: %v", q, err)
 	}
@@ -1263,7 +1274,7 @@ func byID(t T, s chronicle.Store, id chronicle.RecordID) chronicle.Record {
 
 func queryAll(t T, s chronicle.Store, q chronicle.Query) []chronicle.Record {
 	t.Helper()
-	recs, cursor, err := s.Query(context.Background(), q)
+	recs, cursor, err := s.Query(t.Context(), q)
 	if err != nil {
 		t.Fatalf("Query(%+v) failed: %v", q, err)
 	}
@@ -1284,7 +1295,7 @@ func drainPages(t T, s chronicle.Store, q chronicle.Query, limit int) []chronicl
 		if page > 1000 {
 			t.Fatal("pagination did not terminate")
 		}
-		recs, cursor, err := s.Query(context.Background(), q)
+		recs, cursor, err := s.Query(t.Context(), q)
 		if err != nil {
 			t.Fatalf("Query page %d failed: %v", page, err)
 		}
@@ -1396,7 +1407,7 @@ func assertRecordEqual(t T, got, want chronicle.Record) {
 		t.Fatalf("identity: got %s/%s/%s; want %s/%s/%s",
 			got.ID, got.Kind, got.EntityID, want.ID, want.Kind, want.EntityID)
 	}
-	if string(got.Data) != string(want.Data) {
+	if !bytes.Equal(got.Data, want.Data) {
 		t.Fatalf("data = %q; want %q", got.Data, want.Data)
 	}
 	if !got.ValidFrom.Equal(want.ValidFrom) || !got.ValidTo.Equal(want.ValidTo) {
@@ -1429,7 +1440,7 @@ func assertRecordEqual(t T, got, want chronicle.Record) {
 // split an interval the way it should have.
 func segments(t T, l *chronicle.Log, kind, entityID string, txAt time.Time) []string {
 	t.Helper()
-	recs, err := l.Timeline(context.Background(), kind, entityID, chronicle.As{TxAt: txAt})
+	recs, err := l.Timeline(t.Context(), kind, entityID, chronicle.As{TxAt: txAt})
 	if err != nil {
 		t.Fatalf("Timeline failed: %v", err)
 	}

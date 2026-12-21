@@ -83,7 +83,7 @@ func (s *Store) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Tim
 		return time.Time{}, err
 	}
 	if req.Plan == nil {
-		return time.Time{}, errors.New("pgstore: ApplyRequest needs a Plan")
+		return time.Time{}, errNoPlan
 	}
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -97,18 +97,45 @@ func (s *Store) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Tim
 		}
 	}()
 
+	txAt, err := s.applyTx(ctx, tx, req)
+	if err != nil {
+		return time.Time{}, err
+	}
+
+	// The exclusion constraint is deferred, so an overlap raised by a
+	// concurrent writer surfaces here rather than at the statement that caused
+	// it. That is the whole reason it is deferred, and the reason COMMIT is a
+	// place errors have to be handled properly.
+	err = tx.Commit()
+	if err != nil {
+		if isExclusionViolation(err) {
+			return time.Time{}, &chronicle.ConflictError{
+				Reason: "another writer left an overlapping current record for this entity",
+				Err:    err,
+			}
+		}
+		return time.Time{}, fmt.Errorf("pgstore: commit: %w", err)
+	}
+	committed = true
+	return txAt, nil
+}
+
+// applyTx runs one write inside tx: it locks, reads, plans, supersedes and
+// inserts, and returns the transaction instant. The caller commits.
+func (s *Store) applyTx(ctx context.Context, tx *sql.Tx, req chronicle.ApplyRequest) (time.Time, error) {
 	// The entity lock comes before anything is read. Taking it afterwards
 	// would be taking it after the decision it exists to protect.
 	planned := req.Entity.Kind != "" || req.Entity.EntityID != ""
+	var current []chronicle.Record
 	if planned {
 		if err := s.lockEntity(ctx, tx, req.Entity); err != nil {
 			return time.Time{}, err
 		}
-	}
-
-	current, err := s.currentOverlapping(ctx, tx, req.Entity, req.Valid, planned)
-	if err != nil {
-		return time.Time{}, err
+		var err error
+		current, err = s.currentOverlapping(ctx, tx, req.Entity, req.Valid)
+		if err != nil {
+			return time.Time{}, err
+		}
 	}
 
 	txAt, err := s.assignTxTime(ctx, tx, current)
@@ -126,63 +153,79 @@ func (s *Store) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Tim
 	// one now. It is late by construction, which is why such a write also has
 	// to survive the exclusion constraint on its own merits.
 	if !planned {
-		for _, ref := range w.Entities() {
-			if err := s.lockEntity(ctx, tx, ref); err != nil {
-				return time.Time{}, err
-			}
+		err = s.lockEntities(ctx, tx, w.Entities())
+		if err != nil {
+			return time.Time{}, err
 		}
 	}
 
+	txAt, err = s.supersede(ctx, tx, w, txAt)
+	if err != nil {
+		return time.Time{}, err
+	}
+	err = s.insert(ctx, tx, w.Insert, txAt)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return txAt, nil
+}
+
+// supersede locks and closes w's supersede targets, and returns txAt raised
+// above every target's tx_from. A write that also inserts fails with
+// [chronicle.ErrConflict] if a target is no longer current.
+func (s *Store) supersede(ctx context.Context, tx *sql.Tx, w chronicle.Write, txAt time.Time) (time.Time, error) {
+	if len(w.Supersede) == 0 {
+		return txAt, nil
+	}
 	targets, err := s.lockSupersedeTargets(ctx, tx, w.Supersede)
 	if err != nil {
 		return time.Time{}, err
 	}
 	if len(w.Insert) > 0 {
-		if err := checkTargetsCurrent(w.Supersede, targets); err != nil {
+		err = checkTargetsCurrent(w.Supersede, targets)
+		if err != nil {
 			return time.Time{}, err
 		}
 	}
+	txAt = afterTargets(txAt, targets)
+	err = s.closeTargets(ctx, tx, w.Supersede, txAt)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return txAt, nil
+}
 
-	// The floor in assignTxTime covered the records read for the plan, and for
-	// a planned write the supersede targets are a subset of those, so this
-	// raises nothing. An unplanned write names its targets itself, and a
-	// backward step of the database clock could then put the assigned instant
-	// at or before a target's tx_from — closing it with tx_to <= tx_from,
-	// which the schema rejects. The targets' tx_from values are already in
-	// hand from the row lock, so the floor extends over them for free. The
-	// plan saw the pre-bump instant, which is harmless: an unplanned write's
-	// planner ignores it by construction.
+// lockEntities locks each entity in turn, in the order given.
+func (s *Store) lockEntities(ctx context.Context, tx *sql.Tx, refs []chronicle.EntityRef) error {
+	for _, ref := range refs {
+		if err := s.lockEntity(ctx, tx, ref); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// afterTargets raises txAt above the tx_from of every supersede target.
+//
+// The floor in assignTxTime covered the records read for the plan, and for a
+// planned write the supersede targets are a subset of those, so this raises
+// nothing. An unplanned write names its targets itself, and a backward step
+// of the database clock could then put the assigned instant at or before a
+// target's tx_from — closing it with tx_to <= tx_from, which the schema
+// rejects. The targets' tx_from values are already in hand from the row lock,
+// so the floor extends over them for free. The plan saw the pre-bump instant,
+// which is harmless: an unplanned write's planner ignores it by construction.
+func afterTargets(txAt time.Time, targets map[chronicle.RecordID]target) time.Time {
 	for _, tgt := range targets {
 		if !txAt.After(tgt.txFrom) {
 			txAt = tgt.txFrom.Add(time.Microsecond)
 		}
 	}
-
-	if len(w.Supersede) > 0 {
-		if err := s.closeTargets(ctx, tx, w.Supersede, txAt); err != nil {
-			return time.Time{}, err
-		}
-	}
-	if err := s.insert(ctx, tx, w.Insert, txAt); err != nil {
-		return time.Time{}, err
-	}
-
-	// The exclusion constraint is deferred, so an overlap raised by a
-	// concurrent writer surfaces here rather than at the statement that caused
-	// it. That is the whole reason it is deferred, and the reason COMMIT is a
-	// place errors have to be handled properly.
-	if err := tx.Commit(); err != nil {
-		if isExclusionViolation(err) {
-			return time.Time{}, &chronicle.ConflictError{
-				Reason: "another writer left an overlapping current record for this entity",
-				Err:    err,
-			}
-		}
-		return time.Time{}, fmt.Errorf("pgstore: commit: %w", err)
-	}
-	committed = true
-	return txAt, nil
+	return txAt
 }
+
+// errNoPlan is returned by [Store.Apply] for a request without a Plan.
+var errNoPlan = errors.New("pgstore: ApplyRequest needs a Plan")
 
 // lockEntity takes an advisory lock on one entity, held until the transaction
 // ends.
@@ -213,11 +256,7 @@ func (s *Store) lockEntity(ctx context.Context, tx *sql.Tx, ref chronicle.Entity
 // only stops other writers going through this adapter; the row lock also stops
 // anything else in the database updating these rows while the plan is being
 // computed against them.
-func (s *Store) currentOverlapping(ctx context.Context, tx *sql.Tx, ref chronicle.EntityRef, valid chronicle.Interval, planned bool) ([]chronicle.Record, error) {
-	if !planned {
-		return nil, nil
-	}
-
+func (s *Store) currentOverlapping(ctx context.Context, tx *sql.Tx, ref chronicle.EntityRef, valid chronicle.Interval) ([]chronicle.Record, error) {
 	args := []any{ref.Kind, ref.EntityID}
 	q := `SELECT ` + columns + ` FROM ` + s.qualified +
 		` WHERE kind = $1 AND entity_id = $2 AND tx_to IS NULL`
@@ -258,9 +297,6 @@ type target struct {
 // and cheap; it is not redundant when a write supersedes records belonging to
 // an entity it does not insert into.
 func (s *Store) lockSupersedeTargets(ctx context.Context, tx *sql.Tx, ids []chronicle.RecordID) (map[chronicle.RecordID]target, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
 	placeholders, args := idList(ids, 0)
 	q := `SELECT id, tx_from, tx_to IS NULL FROM ` + s.qualified +
 		` WHERE id IN (` + placeholders + `) FOR UPDATE`
@@ -324,9 +360,9 @@ func checkTargetsCurrent(ids []chronicle.RecordID, targets map[chronicle.RecordI
 func (s *Store) assignTxTime(ctx context.Context, tx *sql.Tx, current []chronicle.Record) (time.Time, error) {
 	var floor any
 	var newest time.Time
-	for _, r := range current {
-		if r.TxFrom.After(newest) {
-			newest = r.TxFrom
+	for i := range current {
+		if current[i].TxFrom.After(newest) {
+			newest = current[i].TxFrom
 		}
 	}
 	if !newest.IsZero() {
@@ -382,7 +418,8 @@ func (s *Store) insertChunk(ctx context.Context, tx *sql.Tx, recs []chronicle.Re
 		values strings.Builder
 		args   = make([]any, 0, len(recs)*14)
 	)
-	for i, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		meta, err := encodeMeta(r.Meta)
 		if err != nil {
 			return fmt.Errorf("pgstore: record %s: %w", r.ID, err)
@@ -391,7 +428,7 @@ func (s *Store) insertChunk(ctx context.Context, tx *sql.Tx, recs []chronicle.Re
 			values.WriteString(", ")
 		}
 		values.WriteByte('(')
-		for c := 0; c < 14; c++ {
+		for c := range 14 {
 			if c > 0 {
 				values.WriteString(", ")
 			}
@@ -448,9 +485,9 @@ func encodeMeta(meta map[string]string) (string, error) {
 // Written out rather than passed as an array because array encoding is a
 // driver-specific concern — lib/pq wants pq.Array, pgx takes a []string
 // directly — and this package must work under any driver.
-func idList(ids []chronicle.RecordID, offset int) (string, []any) {
+func idList(ids []chronicle.RecordID, offset int) (placeholders string, args []any) {
 	var b strings.Builder
-	args := make([]any, 0, len(ids))
+	args = make([]any, 0, len(ids))
 	for i, id := range ids {
 		if i > 0 {
 			b.WriteString(", ")

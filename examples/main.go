@@ -145,7 +145,7 @@ func run() error {
 	// 7. Cross-entity query with keyset pagination.
 	// -----------------------------------------------------------------
 	section("7. Paginated query, corrections only")
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		id := fmt.Sprintf("bob-%d", i)
 		if _, err := lg.Correct(ctx, "employee", id, []byte(`{"salary":40000}`), jan, time.Time{}, audit); err != nil {
 			return err

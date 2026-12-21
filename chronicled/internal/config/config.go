@@ -189,7 +189,7 @@ func loadTokens(getenv func(string) string) ([]Token, error) {
 	dec.DisallowUnknownFields()
 	var tokens []Token
 	if err := dec.Decode(&tokens); err != nil {
-		return nil, fmt.Errorf("token table is not valid JSON (%v); expected an array such as %s", err, exampleTokens)
+		return nil, fmt.Errorf("token table is not valid JSON (%w); expected an array such as %s", err, exampleTokens)
 	}
 	if len(tokens) == 0 {
 		return nil, fmt.Errorf("token table is empty; at least one entry is required, such as %s", exampleTokens)

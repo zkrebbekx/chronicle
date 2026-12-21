@@ -42,13 +42,21 @@ type Codec interface {
 // byte slice is much more likely to be a bug than an intention.
 type JSONCodec struct{}
 
+// The errors JSONCodec.Decode returns. The caller wraps them in a
+// [*CodecError].
+var (
+	errEmptyData    = errors.New("empty data")
+	errTrailingData = errors.New("trailing data after top-level JSON value")
+	errNotObject    = errors.New("top-level JSON value is not an object")
+)
+
 // Name implements [Codec].
 func (JSONCodec) Name() string { return "json" }
 
 // Decode implements [Codec].
 func (JSONCodec) Decode(data []byte) (map[string]any, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, errors.New("empty data")
+		return nil, errEmptyData
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -58,7 +66,7 @@ func (JSONCodec) Decode(data []byte) (map[string]any, error) {
 		return nil, err
 	}
 	if dec.More() {
-		return nil, errors.New("trailing data after top-level JSON value")
+		return nil, errTrailingData
 	}
 
 	switch v := raw.(type) {
@@ -67,7 +75,7 @@ func (JSONCodec) Decode(data []byte) (map[string]any, error) {
 	case map[string]any:
 		return v, nil
 	default:
-		return nil, errors.New("top-level JSON value is not an object")
+		return nil, errNotObject
 	}
 }
 

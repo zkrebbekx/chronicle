@@ -1,7 +1,6 @@
 package chronicle
 
 import (
-	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -29,7 +28,7 @@ func seedRecords(t *testing.T, store *MemStore, recs []Record) {
 		groups[r.TxFrom] = append(groups[r.TxFrom], r)
 	}
 	for _, tx := range order {
-		if _, err := store.Apply(context.Background(), ApplyRequest{TxAt: tx, Plan: StaticWrite(Write{Insert: groups[tx]})}); err != nil {
+		if _, err := store.Apply(t.Context(), ApplyRequest{TxAt: tx, Plan: StaticWrite(Write{Insert: groups[tx]})}); err != nil {
 			t.Fatalf("seeding the store failed: %v", err)
 		}
 	}
@@ -39,7 +38,7 @@ func seedRecords(t *testing.T, store *MemStore, recs []Record) {
 // asserting that no page exceeds the limit.
 func drainPages(t *testing.T, l *Log, q Query) []Record {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	var all []Record
 	seen := map[RecordID]bool{}
 	cursor := NoCursor
@@ -78,12 +77,12 @@ func drainPages(t *testing.T, l *Log, q Query) []Record {
 }
 
 func TestPagination(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a log with many records", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
 		const n = 37
-		for i := 0; i < n; i++ {
+		for i := range n {
 			clock.Advance(time.Hour)
 			from := t1.AddDate(0, 0, i*2)
 			mustPut(t, l, fmt.Sprintf("e-%d", i), fmt.Sprintf("v%d", i), from, from.AddDate(0, 0, 1))
@@ -151,12 +150,12 @@ func TestPagination(t *testing.T) {
 
 		const n = 25
 		recs := make([]Record, 0, n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			recs = append(recs, Record{
 				ID:        RecordID(fmt.Sprintf("tie-%03d", i)),
 				Kind:      employee,
 				EntityID:  "shared",
-				Data:      []byte(fmt.Sprintf(`{"i":%d}`, i)),
+				Data:      fmt.Appendf(nil, `{"i":%d}`, i),
 				ValidFrom: t1,
 				ValidTo:   t3,
 				TxFrom:    t2,
@@ -219,7 +218,7 @@ func TestPagination(t *testing.T) {
 
 	t.Run("given a cursor from a previous page", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			clock.Advance(time.Hour)
 			mustPut(t, l, fmt.Sprintf("e-%d", i), "v", t1, t3)
 		}

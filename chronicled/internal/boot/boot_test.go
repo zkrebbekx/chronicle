@@ -68,7 +68,7 @@ func TestRunEndToEnd(t *testing.T) {
 		ShutdownTimeout: 5 * time.Second,
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	addrCh := make(chan net.Addr, 1)
 	done := make(chan error, 1)
 	go func() {
@@ -88,7 +88,7 @@ func TestRunEndToEnd(t *testing.T) {
 
 	get := func(path, token string) (*http.Response, []byte) {
 		t.Helper()
-		req, _ := http.NewRequest("GET", base+path, nil)
+		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -102,17 +102,17 @@ func TestRunEndToEnd(t *testing.T) {
 	}
 
 	// Liveness and readiness, unauthenticated.
-	if resp, body := get("/healthz", ""); resp.StatusCode != 200 {
+	if resp, body := get("/healthz", ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz = %d: %s", resp.StatusCode, body)
 	}
-	if resp, body := get("/readyz", ""); resp.StatusCode != 200 {
+	if resp, body := get("/readyz", ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("readyz = %d: %s", resp.StatusCode, body)
 	}
 
 	// One authenticated write and read through the booted stack, proving
 	// migration ran and the token table works.
 	putBody := strings.NewReader(`{"data":{"v":1},"validFrom":"2026-01-01T00:00:00Z"}`)
-	req, _ := http.NewRequest("POST", base+"/v1/thing/x/records", putBody)
+	req, _ := http.NewRequest(http.MethodPost, base+"/v1/thing/x/records", putBody)
 	req.Header.Set("Authorization", "Bearer boot-writer")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -135,7 +135,7 @@ func TestRunEndToEnd(t *testing.T) {
 	if result.Record.Actor.ID != "svc-boot" {
 		t.Fatalf("actor = %q, want the token's actor", result.Record.Actor.ID)
 	}
-	if resp, body := get("/v1/thing/x", "boot-writer"); resp.StatusCode != 200 {
+	if resp, body := get("/v1/thing/x", "boot-writer"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("read back = %d: %s", resp.StatusCode, body)
 	}
 
@@ -165,7 +165,7 @@ func TestRunFailsFastOnBadDatabase(t *testing.T) {
 		IdleTimeout:     time.Second,
 		ShutdownTimeout: time.Second,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	err := Run(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	if err == nil {
@@ -183,7 +183,7 @@ func TestRunRejectsBadCredentials(t *testing.T) {
 		DSN:    "postgres://x@localhost/x",
 		Tokens: []config.Token{{Token: "t", Role: "sudo", Actor: config.Actor{ID: "a"}}},
 	}
-	if err := Run(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil); err == nil {
+	if err := Run(t.Context(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil); err == nil {
 		t.Fatal("Run accepted an unknown role")
 	}
 }

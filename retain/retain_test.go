@@ -47,7 +47,7 @@ func newFixture(t *testing.T, opts ...chronicle.Option) *fixture {
 func (f *fixture) put(t *testing.T, kind, id, data string) chronicle.Result {
 	t.Helper()
 	f.clock.Advance(time.Second)
-	res, err := f.log.Put(context.Background(), kind, id, []byte(data), jan, time.Time{}, alice)
+	res, err := f.log.Put(t.Context(), kind, id, []byte(data), jan, time.Time{}, alice)
 	if err != nil {
 		t.Fatalf("Put(%s/%s) failed: %v", kind, id, err)
 	}
@@ -67,7 +67,7 @@ func (f *fixture) supersededVersions(t *testing.T, kind, id string, n int) time.
 
 func (f *fixture) records(t *testing.T, kind string) []chronicle.Record {
 	t.Helper()
-	recs, _, err := f.store.Query(context.Background(), chronicle.Query{Kind: kind})
+	recs, _, err := f.store.Query(t.Context(), chronicle.Query{Kind: kind})
 	if err != nil {
 		t.Fatalf("Query failed: %v", err)
 	}
@@ -105,7 +105,7 @@ func (s failingQuery) Query(context.Context, chronicle.Query) ([]chronicle.Recor
 }
 
 func TestSweepValidation(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	store := chronicle.NewMemStore()
 
 	t.Run("given no policy at all", func(t *testing.T) {
@@ -165,7 +165,7 @@ func TestSweepValidation(t *testing.T) {
 }
 
 func TestSweepEligibility(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	t.Run("given superseded and current records of mixed ages", func(t *testing.T) {
@@ -298,7 +298,7 @@ func TestSweepEligibility(t *testing.T) {
 }
 
 func TestSweepHolds(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	// seed builds two employees and an invoice, everything superseded once and
@@ -469,7 +469,7 @@ func TestSweepHolds(t *testing.T) {
 }
 
 func TestSweepArchiveHook(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	t.Run("given an archive hook", func(t *testing.T) {
@@ -573,7 +573,7 @@ func TestSweepArchiveHook(t *testing.T) {
 }
 
 func TestSweepTombstones(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	t.Run("given a chained entity with sweepable history", func(t *testing.T) {
@@ -614,7 +614,7 @@ func TestSweepTombstones(t *testing.T) {
 }
 
 func TestSweepFailurePaths(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	seed := func(t *testing.T) (*fixture, time.Time) {

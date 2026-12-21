@@ -23,7 +23,7 @@ import (
 // anything.
 func TestExclusionConstraint(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an entity whose record a write is about to split", func(t *testing.T) {
 		store := newStore(t, db)
@@ -51,9 +51,9 @@ func TestExclusionConstraint(t *testing.T) {
 		})
 
 		t.Run("when many splits accumulate", func(t *testing.T) {
-			for i := 0; i < 20; i++ {
+			for i := range 20 {
 				from := march.AddDate(0, i%7, 0)
-				_, err := l.Put(ctx, "employee", "e1", []byte(fmt.Sprintf(`{"n":%d}`, i)), from, from.AddDate(0, 3, 0), alice)
+				_, err := l.Put(ctx, "employee", "e1", fmt.Appendf(nil, `{"n":%d}`, i), from, from.AddDate(0, 3, 0), alice)
 				if err != nil {
 					t.Fatalf("Put %d failed: %v", i, err)
 				}

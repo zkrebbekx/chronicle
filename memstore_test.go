@@ -44,6 +44,7 @@ func (s *stampingStore) Query(ctx context.Context, q Query) ([]Record, Cursor, e
 // them through, standing in for a rival writer that keeps winning the race.
 type conflictStore struct {
 	Store
+
 	remaining int
 	attempts  int
 }
@@ -58,7 +59,7 @@ func (s *conflictStore) Apply(ctx context.Context, req ApplyRequest) (time.Time,
 }
 
 func TestMemStore(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an empty store", func(t *testing.T) {
 		t.Run("when it is inspected", func(t *testing.T) {
@@ -145,7 +146,8 @@ func TestMemStore(t *testing.T) {
 			t.Run("then the same supersession alongside an insert is a conflict", func(t *testing.T) {
 				_, err := s.Apply(ctx, ApplyRequest{TxAt: t4, Plan: StaticWrite(Write{
 					Supersede: []RecordID{"r1"},
-					Insert:    []Record{{ID: "r2", Kind: employee, EntityID: "e", TxFrom: t4, Actor: alice}}})})
+					Insert:    []Record{{ID: "r2", Kind: employee, EntityID: "e", TxFrom: t4, Actor: alice}},
+				})})
 				if !errors.Is(err, ErrConflict) {
 					t.Fatalf("Apply = %v; want ErrConflict — a split planned against a record "+
 						"someone else already superseded must not land half-applied", err)
@@ -157,7 +159,8 @@ func TestMemStore(t *testing.T) {
 			t.Run("then an unknown supersession alongside an insert is a conflict too", func(t *testing.T) {
 				_, err := s.Apply(ctx, ApplyRequest{TxAt: t4, Plan: StaticWrite(Write{
 					Supersede: []RecordID{"nope"},
-					Insert:    []Record{{ID: "r3", Kind: employee, EntityID: "e", TxFrom: t4, Actor: alice}}})})
+					Insert:    []Record{{ID: "r3", Kind: employee, EntityID: "e", TxFrom: t4, Actor: alice}},
+				})})
 				if !errors.Is(err, ErrConflict) {
 					t.Fatalf("Apply = %v; want ErrConflict", err)
 				}
@@ -432,17 +435,18 @@ func TestMemStore(t *testing.T) {
 		var wg sync.WaitGroup
 		errCh := make(chan error, 64)
 
-		for w := 0; w < 6; w++ {
+		for w := range 6 {
 			wg.Add(1)
 			go func(w int) {
 				defer wg.Done()
-				for i := 0; i < 50; i++ {
+				for i := range 50 {
 					id := RecordID(fmt.Sprintf("w%d-%d", w, i))
-					_, err := s.Apply(context.Background(), ApplyRequest{TxAt: t2, Plan: StaticWrite(Write{
+					_, err := s.Apply(t.Context(), ApplyRequest{TxAt: t2, Plan: StaticWrite(Write{
 						Insert: []Record{{
 							ID: id, Kind: employee, EntityID: fmt.Sprintf("e%d", i%3),
 							Data: []byte("v"), ValidFrom: t1, ValidTo: t3, TxFrom: t1, Actor: alice,
-						}}})})
+						}},
+					})})
 					if err != nil {
 						errCh <- err
 						return
@@ -450,22 +454,20 @@ func TestMemStore(t *testing.T) {
 				}
 			}(w)
 		}
-		for r := 0; r < 4; r++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := 0; i < 50; i++ {
-					if _, _, err := s.Query(context.Background(), Query{Limit: 5}); err != nil {
+		for range 4 {
+			wg.Go(func() {
+				for range 50 {
+					if _, _, err := s.Query(t.Context(), Query{Limit: 5}); err != nil {
 						errCh <- err
 						return
 					}
-					if _, err := s.Get(context.Background(), GetQuery{Kind: employee, EntityID: "e0", ValidAt: t2, TxAt: t1}); err != nil && !errors.Is(err, ErrNotFound) {
+					if _, err := s.Get(t.Context(), GetQuery{Kind: employee, EntityID: "e0", ValidAt: t2, TxAt: t1}); err != nil && !errors.Is(err, ErrNotFound) {
 						errCh <- err
 						return
 					}
 					_ = s.Len()
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		close(errCh)
@@ -575,7 +577,7 @@ func TestConflictErrorFormatting(t *testing.T) {
 				}
 			})
 			t.Run("then the store's own error stays reachable", func(t *testing.T) {
-				if errors.Unwrap(err) != inner {
+				if !errors.Is(errors.Unwrap(err), inner) {
 					t.Fatal("the wrapped store error should remain reachable")
 				}
 			})
@@ -734,7 +736,7 @@ func TestActorAndRecordHelpers(t *testing.T) {
 }
 
 func TestMemStoreConflictLeavesNothingApplied(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// The store starts with two current records, so a strict supersession list
 	// can put its poison pill last: if validation and mutation were one pass,
@@ -824,7 +826,7 @@ func TestMemStoreConflictLeavesNothingApplied(t *testing.T) {
 }
 
 func TestMemStoreRefusesAZeroTransactionInstant(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a request proposing no transaction instant", func(t *testing.T) {
 		s := NewMemStore()
@@ -856,7 +858,7 @@ func TestMemStoreRefusesAZeroTransactionInstant(t *testing.T) {
 		})
 		t.Run("when the inner supersession runs", func(t *testing.T) {
 			s.mu.Lock()
-			err := s.supersedeLocked([]RecordID{"r1"}, time.Time{}, false)
+			err := s.supersedeLocked([]RecordID{"r1"}, time.Time{})
 			s.mu.Unlock()
 			t.Run("then it is refused with the typed error", func(t *testing.T) {
 				if !errors.Is(err, ErrZeroTxTime) {

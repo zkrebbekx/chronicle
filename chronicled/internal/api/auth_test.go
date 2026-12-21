@@ -30,7 +30,7 @@ func TestAuthentication(t *testing.T) {
 	}
 
 	// A malformed Authorization scheme is 401 too.
-	req, _ := http.NewRequest("GET", h.srv.URL+"/v1/employee/alice", nil)
+	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/employee/alice", nil)
 	req.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
 	resp, err := h.srv.Client().Do(req)
 	if err != nil {
@@ -101,16 +101,26 @@ func TestActorInBodyRejected(t *testing.T) {
 	actorCases := []struct {
 		name, method, path, token, body string
 	}{
-		{"actor on put", "POST", "/v1/employee/a/records", writerToken,
-			`{"data":{},` + valid + `,"actor":{"id":"mallory"}}`},
-		{"actorId on put", "POST", "/v1/employee/a/records", writerToken,
-			`{"data":{},` + valid + `,"actorId":"mallory"}`},
-		{"actor on correction", "POST", "/v1/employee/a/corrections", writerToken,
-			`{"data":{},` + valid + `,"actor":{"id":"mallory"}}`},
-		{"placedBy on hold", "POST", "/v1/holds", adminToken,
-			`{"id":"h-actor","placedBy":{"id":"mallory"}}`},
-		{"releasedBy on release", "POST", "/v1/holds/h-actor/release", adminToken,
-			`{"releasedBy":{"id":"mallory"}}`},
+		{
+			"actor on put", "POST", "/v1/employee/a/records", writerToken,
+			`{"data":{},` + valid + `,"actor":{"id":"mallory"}}`,
+		},
+		{
+			"actorId on put", "POST", "/v1/employee/a/records", writerToken,
+			`{"data":{},` + valid + `,"actorId":"mallory"}`,
+		},
+		{
+			"actor on correction", "POST", "/v1/employee/a/corrections", writerToken,
+			`{"data":{},` + valid + `,"actor":{"id":"mallory"}}`,
+		},
+		{
+			"placedBy on hold", "POST", "/v1/holds", adminToken,
+			`{"id":"h-actor","placedBy":{"id":"mallory"}}`,
+		},
+		{
+			"releasedBy on release", "POST", "/v1/holds/h-actor/release", adminToken,
+			`{"releasedBy":{"id":"mallory"}}`,
+		},
 	}
 	for _, tc := range actorCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,16 +136,26 @@ func TestActorInBodyRejected(t *testing.T) {
 	txCases := []struct {
 		name, method, path, token, body string
 	}{
-		{"txAt on put", "POST", "/v1/employee/a/records", writerToken,
-			`{"data":{},` + valid + `,"txAt":"2026-01-01T00:00:00Z"}`},
-		{"txFrom on put", "POST", "/v1/employee/a/records", writerToken,
-			`{"data":{},` + valid + `,"txFrom":"2026-01-01T00:00:00Z"}`},
-		{"txTo on correction", "POST", "/v1/employee/a/corrections", writerToken,
-			`{"data":{},` + valid + `,"txTo":"2026-01-01T00:00:00Z"}`},
-		{"placedAt on hold", "POST", "/v1/holds", adminToken,
-			`{"id":"h-tx","placedAt":"2026-01-01T00:00:00Z"}`},
-		{"releasedAt on release", "POST", "/v1/holds/h-tx/release", adminToken,
-			`{"releasedAt":"2026-01-01T00:00:00Z"}`},
+		{
+			"txAt on put", "POST", "/v1/employee/a/records", writerToken,
+			`{"data":{},` + valid + `,"txAt":"2026-01-01T00:00:00Z"}`,
+		},
+		{
+			"txFrom on put", "POST", "/v1/employee/a/records", writerToken,
+			`{"data":{},` + valid + `,"txFrom":"2026-01-01T00:00:00Z"}`,
+		},
+		{
+			"txTo on correction", "POST", "/v1/employee/a/corrections", writerToken,
+			`{"data":{},` + valid + `,"txTo":"2026-01-01T00:00:00Z"}`,
+		},
+		{
+			"placedAt on hold", "POST", "/v1/holds", adminToken,
+			`{"id":"h-tx","placedAt":"2026-01-01T00:00:00Z"}`,
+		},
+		{
+			"releasedAt on release", "POST", "/v1/holds/h-tx/release", adminToken,
+			`{"releasedAt":"2026-01-01T00:00:00Z"}`,
+		},
 	}
 	for _, tc := range txCases {
 		t.Run(tc.name, func(t *testing.T) {

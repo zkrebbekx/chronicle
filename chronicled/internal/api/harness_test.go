@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/zkrebbekx/chronicle"
+
 	"github.com/zkrebbekx/chronicle/chronicled/internal/auth"
 )
 
@@ -75,12 +76,12 @@ func newHarness(t *testing.T, chaining bool) *harness {
 
 // request performs one HTTP call. body may be nil, a raw string, or a value
 // to marshal as JSON. An empty token sends no Authorization header.
-func (h *harness) request(method, path, token string, body any) (*http.Response, []byte) {
+func (h *harness) request(method, path, token string, body any) (response, []byte) {
 	h.t.Helper()
 	return doRequest(h.t, h.srv, method, path, token, body)
 }
 
-func doRequest(t *testing.T, srv *httptest.Server, method, path, token string, body any) (*http.Response, []byte) {
+func doRequest(t *testing.T, srv *httptest.Server, method, path, token string, body any) (response, []byte) {
 	t.Helper()
 	var rdr io.Reader
 	switch b := body.(type) {
@@ -108,12 +109,19 @@ func doRequest(t *testing.T, srv *httptest.Server, method, path, token string, b
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
 	if err != nil {
 		t.Fatalf("read response body: %v", err)
 	}
-	return resp, data
+	return response{StatusCode: resp.StatusCode, Header: resp.Header}, data
+}
+
+// response is the part of an HTTP response a test reads besides the body.
+// doRequest reads and closes the body before it returns.
+type response struct {
+	StatusCode int
+	Header     http.Header
 }
 
 // decode unmarshals a response body, failing the test on garbage.
@@ -125,7 +133,7 @@ func decode(t *testing.T, data []byte, dst any) {
 }
 
 // wantStatus asserts a status code, printing the body on mismatch.
-func wantStatus(t *testing.T, resp *http.Response, body []byte, want int) {
+func wantStatus(t *testing.T, resp response, body []byte, want int) {
 	t.Helper()
 	if resp.StatusCode != want {
 		t.Fatalf("status = %d, want %d; body: %s", resp.StatusCode, want, body)
@@ -134,7 +142,7 @@ func wantStatus(t *testing.T, resp *http.Response, body []byte, want int) {
 
 // wantError asserts the error contract: the given status, the given code,
 // and a JSON body carrying both.
-func wantError(t *testing.T, resp *http.Response, body []byte, status int, code string) errorBody {
+func wantError(t *testing.T, resp response, body []byte, status int, code string) errorBody {
 	t.Helper()
 	wantStatus(t, resp, body, status)
 	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {

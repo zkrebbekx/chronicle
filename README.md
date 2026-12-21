@@ -43,7 +43,7 @@ and it needs a second axis.
   GDPR claim attached. Every design choice here traces to primary regulatory
   text or is labelled as not required by any — see
   [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
-- **Zero dependencies.** Standard library only. Go 1.23+.
+- **Zero dependencies.** Standard library only. Go 1.26+.
 
 ```go
 import "github.com/zkrebbekx/chronicle"

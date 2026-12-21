@@ -27,6 +27,7 @@ func (nullCodec) Decode([]byte) (map[string]any, error) { return nil, nil }
 // drive the log's error paths, which no correct store reaches.
 type stubStore struct {
 	*MemStore
+
 	getErr   error
 	queryErr error
 	applyErr error
@@ -104,7 +105,7 @@ func TestOptionGuards(t *testing.T) {
 	})
 
 	t.Run("given degenerate write options", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 
 		t.Run("when metadata is supplied as an empty map", func(t *testing.T) {
 			t.Run("then the record's metadata stays absent rather than becoming empty", func(t *testing.T) {
@@ -143,7 +144,7 @@ func TestOptionGuards(t *testing.T) {
 func TestQueryNormalisesInstantsToUTC(t *testing.T) {
 	t.Run("given a query whose instants carry a non-UTC location", func(t *testing.T) {
 		l, _, _ := newTestLog(t)
-		ctx := context.Background()
+		ctx := t.Context()
 		mustPut(t, l, "e1", `{"a":1}`, t0, t1)
 
 		zone := time.FixedZone("UTC+7", 7*3600)
@@ -172,7 +173,7 @@ func TestDiffWithACodecThatDecodesToNothing(t *testing.T) {
 		store := NewMemStore()
 		clock := NewFixedClock(t0)
 		l := NewLog(store, WithClock(clock), WithCodec(nullCodec{}))
-		ctx := context.Background()
+		ctx := t.Context()
 
 		first, err := l.Put(ctx, employee, "e1", []byte(`{"a":1}`), t0, t1, alice)
 		if err != nil {
@@ -200,7 +201,7 @@ func TestDiffWithACodecThatDecodesToNothing(t *testing.T) {
 }
 
 func TestLogSurfacesStoreFailures(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	boom := errors.New("the database is not there")
 
 	t.Run("given a store that cannot answer a query", func(t *testing.T) {
@@ -266,7 +267,7 @@ func TestMemStoreRejectsARequestWithNoPlan(t *testing.T) {
 	t.Run("given an apply request carrying no planner", func(t *testing.T) {
 		s := NewMemStore()
 		t.Run("when it is applied", func(t *testing.T) {
-			_, err := s.Apply(context.Background(), ApplyRequest{TxAt: t0})
+			_, err := s.Apply(t.Context(), ApplyRequest{TxAt: t0})
 			t.Run("then it is rejected rather than treated as an empty write", func(t *testing.T) {
 				if err == nil {
 					t.Fatal("Apply with no Plan = nil; a request that computes nothing is a " +
@@ -283,7 +284,7 @@ func TestMemStoreSurfacesPlannerFailures(t *testing.T) {
 		boom := errors.New("the plan could not be computed")
 
 		t.Run("when the write is applied", func(t *testing.T) {
-			_, err := s.Apply(context.Background(), ApplyRequest{
+			_, err := s.Apply(t.Context(), ApplyRequest{
 				TxAt: t0,
 				Plan: func([]Record, time.Time) (Write, error) { return Write{}, boom },
 			})
@@ -328,7 +329,7 @@ func TestWriteRetryPolicy(t *testing.T) {
 		l := NewLog(&stubStore{MemStore: NewMemStore(), applyErr: boom})
 
 		t.Run("when a write is attempted", func(t *testing.T) {
-			_, err := l.Put(context.Background(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice)
+			_, err := l.Put(t.Context(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice)
 			t.Run("then it is returned rather than retried", func(t *testing.T) {
 				if !errors.Is(err, boom) {
 					t.Fatalf("Put = %v; want the store's error", err)
@@ -346,7 +347,7 @@ func TestWriteRetryPolicy(t *testing.T) {
 
 		t.Run("when a write exhausts its retries", func(t *testing.T) {
 			l := NewLog(&stubStore{MemStore: NewMemStore(), applyErr: conflict}, WithWriteRetries(8))
-			_, err := l.Put(context.Background(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice)
+			_, err := l.Put(t.Context(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice)
 
 			t.Run("then it gives up as a conflict, counting the attempts", func(t *testing.T) {
 				var ce *ConflictError
@@ -366,7 +367,7 @@ func TestWriteRetryPolicy(t *testing.T) {
 		})
 
 		t.Run("when the context is cancelled part-way through the retries", func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			store := &stubStore{MemStore: NewMemStore(), applyErr: conflict, cancelAfter: 1, cancel: cancel}
 			l := NewLog(store, WithWriteRetries(100))
@@ -393,7 +394,7 @@ func TestTransactionRatchetSurvivesAStoreThatReportsNothing(t *testing.T) {
 		l := NewLog(&stubStore{MemStore: NewMemStore(), zeroTxAt: true}, WithClock(clock))
 
 		t.Run("when a write lands", func(t *testing.T) {
-			res, err := l.Put(context.Background(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice)
+			res, err := l.Put(t.Context(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice)
 			t.Run("then the log falls back to the instant it proposed", func(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Put failed: %v", err)
@@ -414,13 +415,13 @@ func TestDiffSurfacesAFailureOnItsSecondOperand(t *testing.T) {
 		clock := NewFixedClock(t0)
 		l := NewLog(store, WithClock(clock))
 
-		if _, err := l.Put(context.Background(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice); err != nil {
+		if _, err := l.Put(t.Context(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 		store.gets = 0
 
 		t.Run("when two beliefs are diffed", func(t *testing.T) {
-			_, err := l.Diff(context.Background(), employee, "e1",
+			_, err := l.Diff(t.Context(), employee, "e1",
 				As{ValidAt: t0, TxAt: t0}, As{ValidAt: t0, TxAt: t1})
 			t.Run("then the second read's failure is surfaced too", func(t *testing.T) {
 				if !errors.Is(err, boom) {
@@ -455,7 +456,7 @@ func TestLogRejectsAStoreThatSkipsThePlan(t *testing.T) {
 							"not as an index panic blamed on the log", p)
 					}
 				}()
-				res, err = l.Put(context.Background(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice)
+				res, err = l.Put(t.Context(), employee, "e1", []byte(`{"a":1}`), t0, t1, alice)
 			}()
 			t.Run("then the contract violation is reported as an error", func(t *testing.T) {
 				if err == nil {
@@ -471,7 +472,7 @@ func TestLogRejectsAStoreThatSkipsThePlan(t *testing.T) {
 
 func TestZeroClockCannotDisableTheRatchet(t *testing.T) {
 	t.Run("given a log whose clock reports the zero instant", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		store := NewMemStore()
 		l := NewLog(store, WithClock(&FixedClock{}))
 
@@ -518,7 +519,7 @@ func TestZeroClockCannotDisableTheRatchet(t *testing.T) {
 }
 
 func TestWriteRejectsMetadataNoStoreCanHold(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given metadata containing a NUL byte", func(t *testing.T) {
 		cases := []struct {
@@ -564,7 +565,7 @@ func TestWriteRejectsMetadataNoStoreCanHold(t *testing.T) {
 }
 
 func TestWriteRejectsTextFieldsNoStoreCanHold(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a caller-supplied text field containing a NUL byte", func(t *testing.T) {
 		cases := []struct {

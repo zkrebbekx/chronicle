@@ -2,6 +2,7 @@ package config
 
 import (
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,9 +20,7 @@ func env(overrides map[string]string) func(string) string {
 		EnvDSN:    "postgres://chronicle:chronicle@localhost:5432/chronicle?sslmode=disable",
 		EnvTokens: validTokens,
 	}
-	for k, v := range overrides {
-		base[k] = v
-	}
+	maps.Copy(base, overrides)
 	return func(key string) string { return base[key] }
 }
 

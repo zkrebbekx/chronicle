@@ -175,8 +175,8 @@ func cloneRecords(recs []Record) []Record {
 		return nil
 	}
 	out := make([]Record, len(recs))
-	for i, r := range recs {
-		out[i] = r.Clone()
+	for i := range recs {
+		out[i] = recs[i].Clone()
 	}
 	return out
 }

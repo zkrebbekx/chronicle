@@ -45,9 +45,10 @@ func (s *MemStore) Delete(ctx context.Context, ids []RecordID) (int, error) {
 
 	now := time.Now().UTC()
 	kept := make([]Record, 0, len(s.recs)-len(doomed))
-	for _, r := range s.recs {
+	for i := range s.recs {
+		r := &s.recs[i]
 		if _, dead := doomed[r.ID]; !dead {
-			kept = append(kept, r)
+			kept = append(kept, *r)
 			continue
 		}
 		if hash, chained := r.Meta[MetaChain]; chained {
@@ -75,7 +76,8 @@ func (s *MemStore) Delete(ctx context.Context, ids []RecordID) (int, error) {
 func (s *MemStore) reindexLocked() {
 	s.byID = make(map[RecordID]int, len(s.recs))
 	s.byEntry = make(map[entityKey][]int, len(s.byEntry))
-	for i, r := range s.recs {
+	for i := range s.recs {
+		r := &s.recs[i]
 		s.byID[r.ID] = i
 		key := entityKey{kind: r.Kind, entityID: r.EntityID}
 		s.byEntry[key] = append(s.byEntry[key], i)

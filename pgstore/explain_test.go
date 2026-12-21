@@ -23,7 +23,7 @@ import (
 // why only the selective ones are asserted on.
 func TestQueryPlans(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	store := newStore(t, db)
 	table := store.Table()
 

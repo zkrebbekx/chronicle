@@ -13,7 +13,6 @@ import (
 	// callers bring whichever one their project already has; this is simply
 	// the one the tests are run against.
 	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"github.com/zkrebbekx/chronicle"
 
 	"github.com/zkrebbekx/chronicle/pgstore"
@@ -68,7 +67,7 @@ func testDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		t.Fatalf("connecting to the test database: %v", err)

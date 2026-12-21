@@ -55,8 +55,10 @@ const holdTimeForbiddenMsg = "do not send placedAt or releasedAt: the store assi
 // handlePlaceHold is POST /v1/holds (admin).
 func (s *Server) handlePlaceHold(w http.ResponseWriter, r *http.Request) {
 	if s.holds == nil {
-		s.respondError(w, r, &Error{Status: http.StatusNotImplemented, Code: "unsupported",
-			Message: "the configured store does not support legal holds"})
+		s.respondError(w, r, &Error{
+			Status: http.StatusNotImplemented, Code: "unsupported",
+			Message: "the configured store does not support legal holds",
+		})
 		return
 	}
 	var req placeHoldRequest
@@ -106,8 +108,10 @@ func (s *Server) handlePlaceHold(w http.ResponseWriter, r *http.Request) {
 // attribution.
 func (s *Server) handleReleaseHold(w http.ResponseWriter, r *http.Request) {
 	if s.holds == nil {
-		s.respondError(w, r, &Error{Status: http.StatusNotImplemented, Code: "unsupported",
-			Message: "the configured store does not support legal holds"})
+		s.respondError(w, r, &Error{
+			Status: http.StatusNotImplemented, Code: "unsupported",
+			Message: "the configured store does not support legal holds",
+		})
 		return
 	}
 	var req releaseHoldRequest
@@ -141,8 +145,10 @@ func (s *Server) handleReleaseHold(w http.ResponseWriter, r *http.Request) {
 // value.
 func (s *Server) handleListHolds(w http.ResponseWriter, r *http.Request) {
 	if s.holds == nil {
-		s.respondError(w, r, &Error{Status: http.StatusNotImplemented, Code: "unsupported",
-			Message: "the configured store does not support legal holds"})
+		s.respondError(w, r, &Error{
+			Status: http.StatusNotImplemented, Code: "unsupported",
+			Message: "the configured store does not support legal holds",
+		})
 		return
 	}
 	holds, err := s.holds.Holds(r.Context())

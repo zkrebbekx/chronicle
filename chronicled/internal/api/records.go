@@ -54,10 +54,11 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			return &Error{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large",
-				Message: fmt.Sprintf("request body exceeds %d bytes", maxErr.Limit)}
+		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return &Error{
+				Status: http.StatusRequestEntityTooLarge, Code: "body_too_large",
+				Message: fmt.Sprintf("request body exceeds %d bytes", maxErr.Limit),
+			}
 		}
 		return badRequest("invalid_body", "request body is not valid JSON for this endpoint: "+err.Error())
 	}

@@ -134,7 +134,7 @@ func ExampleLog_Query() {
 	log := chronicle.NewLog(chronicle.NewMemStore())
 	hr := chronicle.Actor{ID: "u-42"}
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		id := fmt.Sprintf("e-%d", i)
 		must(log.Put(ctx, "employee", id, []byte(`{"v":1}`), march, april, hr))
 	}

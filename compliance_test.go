@@ -12,7 +12,7 @@ import (
 
 func seedSuperseded(t *testing.T, s *MemStore) (old, current Record) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	tx1, err := s.Apply(ctx, ApplyRequest{TxAt: t1, Plan: StaticWrite(Write{Insert: []Record{{
 		ID: "r-old", Kind: "employee", EntityID: "e1", Data: []byte("v1"), ValidFrom: t1, Actor: alice,
 	}}})})
@@ -23,7 +23,8 @@ func seedSuperseded(t *testing.T, s *MemStore) (old, current Record) {
 		Supersede: []RecordID{"r-old"},
 		Insert: []Record{{
 			ID: "r-cur", Kind: "employee", EntityID: "e1", Data: []byte("v2"), ValidFrom: t1, Actor: alice,
-		}}})})
+		}},
+	})})
 	if err != nil {
 		t.Fatalf("seed Apply failed: %v", err)
 	}
@@ -32,7 +33,7 @@ func seedSuperseded(t *testing.T, s *MemStore) (old, current Record) {
 
 func byIDStore(t *testing.T, s Store, id RecordID) Record {
 	t.Helper()
-	recs, _, err := s.Query(context.Background(), Query{})
+	recs, _, err := s.Query(t.Context(), Query{})
 	if err != nil {
 		t.Fatalf("Query failed: %v", err)
 	}
@@ -46,7 +47,7 @@ func byIDStore(t *testing.T, s Store, id RecordID) Record {
 }
 
 func TestMemStoreDelete(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a store with a superseded and a current record", func(t *testing.T) {
 		s := NewMemStore()
@@ -119,7 +120,8 @@ func TestMemStoreDelete(t *testing.T) {
 			Supersede: []RecordID{"r-chained"},
 			Insert: []Record{{
 				ID: "r-cur", Kind: "employee", EntityID: "e1", Data: []byte("v2"), ValidFrom: t1, Actor: alice,
-			}}})}); err != nil {
+			}},
+		})}); err != nil {
 			t.Fatalf("Apply failed: %v", err)
 		}
 		stored := byIDStore(t, s, "r-chained")
@@ -194,7 +196,7 @@ func TestMemStoreDelete(t *testing.T) {
 
 	t.Run("given a cancelled context", func(t *testing.T) {
 		s := NewMemStore()
-		cctx, cancel := context.WithCancel(context.Background())
+		cctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		t.Run("when the compliance surface is used", func(t *testing.T) {
 			if _, err := s.Delete(cctx, nil); !errors.Is(err, context.Canceled) {
@@ -217,7 +219,7 @@ func TestMemStoreDelete(t *testing.T) {
 }
 
 func TestMemStoreHolds(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a hold placed with a backdated effective instant", func(t *testing.T) {
 		s := NewMemStore()

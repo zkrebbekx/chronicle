@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zkrebbekx/chronicle"
+
 	"github.com/zkrebbekx/chronicle/pgstore"
 )
 
@@ -27,7 +28,7 @@ func benchStore(b *testing.B) *pgstore.Store {
 	b.Cleanup(func() { _ = db.Close() })
 
 	schema := fmt.Sprintf("chronicle_bench_%d_%d", os.Getpid(), schemaSeq.Add(1))
-	ctx := context.Background()
+	ctx := b.Context()
 	if _, err := db.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`); err != nil {
 		b.Fatalf("creating schema: %v", err)
 	}
@@ -51,13 +52,13 @@ var benchActor = chronicle.Actor{ID: "u-bench", Type: "service", Name: "bench"}
 // longer it runs, and each one may turn into two more.
 func BenchmarkApplyHeavyOverlap(b *testing.B) {
 	store := benchStore(b)
-	ctx := context.Background()
+	ctx := b.Context()
 	l := chronicle.NewLog(store)
 	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	// Lay down a fragmented timeline first, so the benchmark measures writes
 	// against many overlapping records rather than against an empty entity.
-	for i := 0; i < 32; i++ {
+	for i := range 32 {
 		from := base.AddDate(0, i, 0)
 		if _, err := l.Put(ctx, "employee", "hot", []byte(`{"seed":true}`), from, from.AddDate(0, 1, 0), benchActor); err != nil {
 			b.Fatalf("seeding: %v", err)
@@ -69,7 +70,7 @@ func BenchmarkApplyHeavyOverlap(b *testing.B) {
 		// A wide interval crossing many existing segments.
 		from := base.AddDate(0, i%24, 0)
 		if _, err := l.Put(ctx, "employee", "hot",
-			[]byte(fmt.Sprintf(`{"n":%d}`, i)), from, from.AddDate(0, 8, 0), benchActor); err != nil {
+			fmt.Appendf(nil, `{"n":%d}`, i), from, from.AddDate(0, 8, 0), benchActor); err != nil {
 			b.Fatalf("Put: %v", err)
 		}
 	}
@@ -80,7 +81,7 @@ func BenchmarkApplyHeavyOverlap(b *testing.B) {
 // case is the cost of the split, not the cost of a write.
 func BenchmarkApplyDisjoint(b *testing.B) {
 	store := benchStore(b)
-	ctx := context.Background()
+	ctx := b.Context()
 	l := chronicle.NewLog(store)
 	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -99,7 +100,7 @@ func BenchmarkApplyDisjoint(b *testing.B) {
 // log grows rather than linear in it.
 func BenchmarkGetAsOf(b *testing.B) {
 	store := benchStore(b)
-	ctx := context.Background()
+	ctx := b.Context()
 	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	seedDeepHistory(ctx, b, store, "deep", 2000, base)
 
@@ -120,7 +121,7 @@ func BenchmarkGetAsOf(b *testing.B) {
 // figure here is where that would show up.
 func BenchmarkQueryPaged(b *testing.B) {
 	store := benchStore(b)
-	ctx := context.Background()
+	ctx := b.Context()
 	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	const total = 1000
 	seedDeepHistory(ctx, b, store, "paged", total, base)
@@ -160,13 +161,13 @@ func BenchmarkQueryPaged(b *testing.B) {
 // should be indistinguishable from fetching the first page.
 func BenchmarkQueryLastPage(b *testing.B) {
 	store := benchStore(b)
-	ctx := context.Background()
+	ctx := b.Context()
 	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	seedDeepHistory(ctx, b, store, "tail", 5000, base)
 
 	// Walk once to find a cursor near the end, outside the timed loop.
 	var cursor chronicle.Cursor
-	for i := 0; i < 48; i++ {
+	for range 48 {
 		_, next, err := store.Query(ctx, chronicle.Query{
 			Kind: "employee", EntityID: "tail", Limit: 100, After: cursor,
 		})
@@ -194,7 +195,7 @@ func BenchmarkQueryLastPage(b *testing.B) {
 func seedDeepHistory(ctx context.Context, b *testing.B, store *pgstore.Store, entity string, n int, base time.Time) {
 	b.Helper()
 	recs := make([]chronicle.Record, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		// All but the last are already superseded, so only one is current and
 		// the exclusion constraint is satisfied while the transaction axis is
 		// deep.

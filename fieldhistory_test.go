@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -46,7 +47,7 @@ func assertRevision(t *testing.T, got FieldRevision, path string, from, to Field
 
 func fieldHistory(t *testing.T, l *Log, id, path string, as As, opts ...FieldHistoryOption) []FieldRevision {
 	t.Helper()
-	revs, err := l.FieldHistory(context.Background(), employee, id, path, as, opts...)
+	revs, err := l.FieldHistory(t.Context(), employee, id, path, as, opts...)
 	if err != nil {
 		t.Fatalf("FieldHistory(%s, %q) failed: %v", id, path, err)
 	}
@@ -415,7 +416,7 @@ func TestFieldHistoryPointerEscaping(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestFieldHistoryEdges(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an entity with history but no such field", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
@@ -494,8 +495,7 @@ func TestFieldHistoryEdges(t *testing.T) {
 				if !errors.Is(err, ErrCodec) {
 					t.Fatalf("FieldHistory over undecodable data = %v; want ErrCodec", err)
 				}
-				var ce *CodecError
-				if !errors.As(err, &ce) {
+				if _, ok := errors.AsType[*CodecError](err); !ok {
 					t.Fatalf("error = %v; want a *CodecError", err)
 				}
 			})
@@ -609,7 +609,7 @@ func TestFieldHistoryDeepHistoryPaginates(t *testing.T) {
 	t.Run("given more corrections than fit in one internal query page", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
 		const n = fieldHistoryPage + 40 // forces at least two pages
-		for i := 0; i < n; i++ {
+		for i := range n {
 			clock.Set(t0.Add(time.Duration(i) * time.Hour))
 			mustCorrect(t, l, "e", fmt.Sprintf(`{"salary":%d}`, i), t2, t4)
 		}
@@ -621,7 +621,7 @@ func TestFieldHistoryDeepHistoryPaginates(t *testing.T) {
 					t.Fatalf("revisions = %d; want %d — a page boundary dropped or repeated a step", len(revs), n)
 				}
 				for i, r := range revs {
-					if !r.To.equal(present(num(fmt.Sprintf("%d", i)))) {
+					if !r.To.equal(present(num(strconv.Itoa(i)))) {
 						t.Fatalf("revision %d to = %+v; want %d — the walk lost transaction order across pages", i, r.To, i)
 					}
 				}
@@ -635,7 +635,7 @@ func TestFieldHistoryDeepHistoryPaginates(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestFieldHistoryShredded(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t.Run("given a belief encrypted for a subject whose key is then destroyed", func(t *testing.T) {
 		keyring := NewMemKeyring()
 		clock := NewFixedClock(t0)
@@ -687,6 +687,7 @@ func TestFieldHistoryDescendThroughScalar(t *testing.T) {
 // store failure rather than returning the records it managed to read.
 type errStore struct {
 	Store
+
 	err error
 }
 
@@ -699,7 +700,7 @@ func TestFieldHistoryStoreError(t *testing.T) {
 		boom := errors.New("boom")
 		l := NewLog(errStore{Store: NewMemStore(), err: boom})
 		t.Run("when a field history is asked for", func(t *testing.T) {
-			_, err := l.FieldHistory(context.Background(), employee, "e", "/salary", As{ValidAt: midMarch})
+			_, err := l.FieldHistory(t.Context(), employee, "e", "/salary", As{ValidAt: midMarch})
 			t.Run("then the store error surfaces", func(t *testing.T) {
 				if !errors.Is(err, boom) {
 					t.Fatalf("FieldHistory = %v; want the store error", err)

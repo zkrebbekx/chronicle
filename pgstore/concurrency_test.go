@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zkrebbekx/chronicle"
+
 	"github.com/zkrebbekx/chronicle/pgstore"
 )
 
@@ -29,7 +30,7 @@ func TestConcurrentWriters(t *testing.T) {
 		t.Skipf("set %s to run the Postgres integration tests", DSNEnv)
 	}
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given two independent writers racing on one entity", func(t *testing.T) {
 		store, schema := newStoreNamed(t, db)
@@ -59,12 +60,10 @@ func TestConcurrentWriters(t *testing.T) {
 			{logA, "A", march},
 			{logB, "B", april},
 		} {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := 0; i < rounds; i++ {
+			wg.Go(func() {
+				for i := range rounds {
 					_, err := w.log.Put(ctx, "employee", "contested",
-						[]byte(fmt.Sprintf(`{"w":%q,"i":%d}`, w.name, i)), w.from, july, alice)
+						fmt.Appendf(nil, `{"w":%q,"i":%d}`, w.name, i), w.from, july, alice)
 					mu.Lock()
 					if err != nil {
 						failed = append(failed, err)
@@ -74,7 +73,7 @@ func TestConcurrentWriters(t *testing.T) {
 					}
 					mu.Unlock()
 				}
-			}()
+			})
 		}
 		wg.Wait()
 
@@ -212,16 +211,16 @@ func TestConcurrentWriters(t *testing.T) {
 
 		var wg sync.WaitGroup
 		errCh := make(chan error, writers*each)
-		for w := 0; w < writers; w++ {
+		for w := range writers {
 			wg.Add(1)
 			go func(w int) {
 				defer wg.Done()
 				l := chronicle.NewLog(store)
-				for i := 0; i < each; i++ {
+				for i := range each {
 					entity := fmt.Sprintf("e%d", (w*each+i)%entities)
 					from := march.AddDate(0, i%4, 0)
 					if _, err := l.Put(ctx, "employee", entity,
-						[]byte(fmt.Sprintf(`{"w":%d,"i":%d}`, w, i)), from, from.AddDate(0, 2, 0), alice); err != nil {
+						fmt.Appendf(nil, `{"w":%d,"i":%d}`, w, i), from, from.AddDate(0, 2, 0), alice); err != nil {
 						errCh <- err
 						return
 					}
@@ -252,7 +251,7 @@ func TestConcurrentWriters(t *testing.T) {
 // than two interleaved ones.
 func TestDatabaseAssignedTransactionTime(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given two logs over one store, one with a clock stuck in the past", func(t *testing.T) {
 		store := newStore(t, db)
@@ -266,13 +265,13 @@ func TestDatabaseAssignedTransactionTime(t *testing.T) {
 		normal := chronicle.NewLog(store)
 
 		var results []chronicle.Result
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			l, who := stuck, "stuck"
 			if i%2 == 1 {
 				l, who = normal, "normal"
 			}
 			from := march.AddDate(0, i, 0)
-			res, err := l.Put(ctx, "employee", "e1", []byte(fmt.Sprintf(`{"by":%q,"i":%d}`, who, i)),
+			res, err := l.Put(ctx, "employee", "e1", fmt.Appendf(nil, `{"by":%q,"i":%d}`, who, i),
 				from, from.AddDate(0, 1, 0), alice)
 			if err != nil {
 				t.Fatalf("write %d failed: %v", i, err)

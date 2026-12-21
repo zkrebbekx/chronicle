@@ -1,7 +1,9 @@
 package chroniclefest_test
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -48,6 +50,10 @@ func newRecorder(name string) *recorder {
 
 func (r *recorder) Helper()      {}
 func (r *recorder) Name() string { return r.name }
+
+// Context returns a context that is never canceled: a recorder runs its
+// cleanups itself, so there is no point at which it must cancel.
+func (r *recorder) Context() context.Context { return context.Background() }
 
 func (r *recorder) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
 
@@ -98,8 +104,8 @@ func (r *recorder) protect(f func()) {
 // runCleanups runs registered cleanups last-in-first-out, as testing does,
 // protecting each so that a Fatal in one still lets the rest run.
 func (r *recorder) runCleanups() {
-	for i := len(r.cleanups) - 1; i >= 0; i-- {
-		r.protect(r.cleanups[i])
+	for _, v := range slices.Backward(r.cleanups) {
+		r.protect(v)
 	}
 	r.cleanups = nil
 }

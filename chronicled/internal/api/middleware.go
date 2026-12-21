@@ -135,6 +135,7 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 // statusRecorder captures the response status for the request log.
 type statusRecorder struct {
 	http.ResponseWriter
+
 	status int
 }
 
@@ -219,6 +220,7 @@ func (s *Server) logging(next http.Handler) http.Handler {
 // Content-Type before writing, which is the discriminator.
 type muxErrorWriter struct {
 	http.ResponseWriter
+
 	wroteHeader bool
 	intercepted bool
 }

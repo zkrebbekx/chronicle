@@ -298,6 +298,7 @@ func (s *alwaysCursor) Query(ctx context.Context, q chronicle.Query) ([]chronicl
 // mapRecords returns a store whose reads run every record through fn.
 type mapRecords struct {
 	base
+
 	fn func(chronicle.Record) chronicle.Record
 }
 
@@ -352,6 +353,7 @@ func (s *sentinelValidBounds) Apply(ctx context.Context, req chronicle.ApplyRequ
 // caller reads.
 type aliasesRecords struct {
 	base
+
 	mu   sync.Mutex
 	seen map[chronicle.RecordID]*chronicle.Record
 }
@@ -396,8 +398,7 @@ type bareIntervalError struct{ base }
 
 func (s *bareIntervalError) Query(ctx context.Context, q chronicle.Query) ([]chronicle.Record, chronicle.Cursor, error) {
 	if err := q.Validate(); err != nil {
-		var ie *chronicle.IntervalError
-		if errors.As(err, &ie) {
+		if _, ok := errors.AsType[*chronicle.IntervalError](err); ok {
 			return nil, chronicle.NoCursor, chronicle.ErrInvalidInterval
 		}
 		return nil, chronicle.NoCursor, err
@@ -649,6 +650,7 @@ func (s *nullsLastOrder) Query(ctx context.Context, q chronicle.Query) ([]chroni
 // way out, which is indistinguishable from the caller's side.
 type honoursIncomingTxFrom struct {
 	base
+
 	mu     sync.Mutex
 	claims map[chronicle.RecordID]time.Time
 }

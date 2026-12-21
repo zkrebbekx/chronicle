@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zkrebbekx/chronicle"
+
 	"github.com/zkrebbekx/chronicle/pgstore"
 )
 
@@ -172,7 +173,7 @@ func TestSchemaSQL(t *testing.T) {
 // TestMigrate covers the migration entry point against a real database.
 func TestMigrate(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a schema that has already been migrated", func(t *testing.T) {
 		store := newStore(t, db)
@@ -266,7 +267,7 @@ func TestMigrate(t *testing.T) {
 			errs := make([]error, workers)
 			start := make(chan struct{})
 			var wg sync.WaitGroup
-			for w := 0; w < workers; w++ {
+			for w := range workers {
 				wg.Add(1)
 				go func(w int) {
 					defer wg.Done()
@@ -312,7 +313,7 @@ func TestMigrate(t *testing.T) {
 // suite has no vocabulary for, because they are specific to a SQL store.
 func TestApplyEdgeCases(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a request with no plan", func(t *testing.T) {
 		store := newStore(t, db)
@@ -384,7 +385,7 @@ func TestApplyEdgeCases(t *testing.T) {
 		store := newStore(t, db)
 		const n = 2500
 		recs := make([]chronicle.Record, 0, n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			recs = append(recs, chronicle.Record{
 				ID:        chronicle.RecordID(pad(i)),
 				Kind:      "employee",
@@ -438,7 +439,7 @@ func TestApplyEdgeCases(t *testing.T) {
 		store := newStore(t, db)
 		t.Run("when a record carries a large metadata map", func(t *testing.T) {
 			meta := map[string]string{}
-			for i := 0; i < 200; i++ {
+			for i := range 200 {
 				meta[pad(i)] = strings.Repeat("v", 64)
 			}
 			tx, err := store.Apply(ctx, chronicle.ApplyRequest{
@@ -576,7 +577,7 @@ func TestApplyEdgeCases(t *testing.T) {
 // most dangerous possible answer from an audit log.
 func TestErrorPropagation(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	store, err := pgstore.New(db, pgstore.WithTable("chronicle_no_such_table"))
 	if err != nil {

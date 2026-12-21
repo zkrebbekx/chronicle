@@ -14,8 +14,10 @@ import (
 // helpers
 // ---------------------------------------------------------------------------
 
-var alice = Actor{ID: "u-1", Type: "user", Name: "Alice"}
-var bob = Actor{ID: "u-2", Type: "user", Name: "Bob"}
+var (
+	alice = Actor{ID: "u-1", Type: "user", Name: "Alice"}
+	bob   = Actor{ID: "u-2", Type: "user", Name: "Bob"}
+)
 
 const employee = "employee"
 
@@ -29,7 +31,7 @@ func newTestLog(t *testing.T, opts ...Option) (*Log, *MemStore, *FixedClock) {
 
 func mustPut(t *testing.T, l *Log, id string, data string, from, to time.Time) Result {
 	t.Helper()
-	res, err := l.Put(context.Background(), employee, id, []byte(data), from, to, alice)
+	res, err := l.Put(t.Context(), employee, id, []byte(data), from, to, alice)
 	if err != nil {
 		t.Fatalf("Put(%s, %s, %s) failed: %v", id, Between(from, to), data, err)
 	}
@@ -38,7 +40,7 @@ func mustPut(t *testing.T, l *Log, id string, data string, from, to time.Time) R
 
 func mustCorrect(t *testing.T, l *Log, id string, data string, from, to time.Time) Result {
 	t.Helper()
-	res, err := l.Correct(context.Background(), employee, id, []byte(data), from, to, bob)
+	res, err := l.Correct(t.Context(), employee, id, []byte(data), from, to, bob)
 	if err != nil {
 		t.Fatalf("Correct(%s, %s, %s) failed: %v", id, Between(from, to), data, err)
 	}
@@ -49,7 +51,7 @@ func mustCorrect(t *testing.T, l *Log, id string, data string, from, to time.Tim
 // comparable summary, ordered by valid start.
 func currentSegments(t *testing.T, l *Log, id string) []string {
 	t.Helper()
-	recs, err := l.History(context.Background(), employee, id, CurrentOnly())
+	recs, err := l.History(t.Context(), employee, id, CurrentOnly())
 	if err != nil {
 		t.Fatalf("History failed: %v", err)
 	}
@@ -79,7 +81,7 @@ func equalStrings(a, b []string) bool {
 func assertInvariants(t *testing.T, store *MemStore) {
 	t.Helper()
 
-	recs, _, err := store.Query(context.Background(), Query{})
+	recs, _, err := store.Query(t.Context(), Query{})
 	if err != nil {
 		t.Fatalf("Query failed: %v", err)
 	}
@@ -154,7 +156,7 @@ func assertInvariants(t *testing.T, store *MemStore) {
 			}
 		}
 		for key, ers := range perEntity {
-			for i := 0; i < len(ers); i++ {
+			for i := range ers {
 				for j := i + 1; j < len(ers); j++ {
 					if ers[i].Valid().Overlaps(ers[j].Valid()) {
 						t.Fatalf("at tx instant %s entity %s/%s had overlapping records %s (%s) and %s (%s)",
@@ -173,7 +175,7 @@ func assertInvariants(t *testing.T, store *MemStore) {
 
 func TestRetroactiveCorrectionPreservesPriorBelief(t *testing.T) {
 	t.Run("given a salary asserted for March and then retroactively corrected", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		l, store, clock := newTestLog(t)
 
 		// In March we record that Alice earns 50000 from 1 March onwards.
@@ -290,7 +292,7 @@ func TestRetroactiveCorrectionPreservesPriorBelief(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPutOverlapCases(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	cases := []struct {
 		name string
@@ -485,7 +487,7 @@ func TestPutOverlapCases(t *testing.T) {
 
 func TestPutRemainderAttribution(t *testing.T) {
 	t.Run("given an existing record split by a later writer", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		l, _, _ := newTestLog(t)
 
 		if _, err := l.Put(ctx, employee, "e", []byte(`{"v":1}`), t0, time.Time{}, alice, WithReason("hired"), WithMetaValue("src", "hr")); err != nil {
@@ -553,7 +555,7 @@ func TestPutRemainderAttribution(t *testing.T) {
 
 func TestPutSupersessionIsNonDestructive(t *testing.T) {
 	t.Run("given a record superseded by a later write", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		l, store, clock := newTestLog(t)
 
 		clock.Set(t1)
@@ -608,7 +610,7 @@ func TestPutSupersessionIsNonDestructive(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestWriteValidation(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a write with no actor", func(t *testing.T) {
 		l, _, _ := newTestLog(t)
@@ -759,7 +761,7 @@ func TestWriteValidation(t *testing.T) {
 
 	t.Run("given a cancelled context", func(t *testing.T) {
 		l, _, _ := newTestLog(t)
-		cancelled, cancel := context.WithCancel(context.Background())
+		cancelled, cancel := context.WithCancel(t.Context())
 		cancel()
 
 		t.Run("when any operation is attempted", func(t *testing.T) {
@@ -808,13 +810,13 @@ func TestWriteValidation(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestTransactionTime(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a clock frozen at a single instant", func(t *testing.T) {
 		l, store, _ := newTestLog(t)
 
 		var results []Result
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			results = append(results, mustPut(t, l, "e", fmt.Sprintf("v%d", i), t1, time.Time{}))
 		}
 
@@ -985,7 +987,7 @@ func TestFixedClock(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGet(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an entity with an unbounded current record", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
@@ -1118,7 +1120,7 @@ func TestGet(t *testing.T) {
 }
 
 func TestTimeline(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an entity whose timeline was retiled by a correction", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
@@ -1205,7 +1207,7 @@ func TestTimeline(t *testing.T) {
 }
 
 func TestHistory(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an entity with several versions and actors", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
@@ -1354,7 +1356,7 @@ func TestHistory(t *testing.T) {
 
 func TestConcurrentWrites(t *testing.T) {
 	t.Run("given many goroutines writing and reading the same log", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		store := NewMemStore()
 		l := NewLog(store)
 
@@ -1363,16 +1365,16 @@ func TestConcurrentWrites(t *testing.T) {
 		var wg sync.WaitGroup
 		errCh := make(chan error, writers*perWriter)
 
-		for w := 0; w < writers; w++ {
+		for w := range writers {
 			wg.Add(1)
 			go func(w int) {
 				defer wg.Done()
-				for i := 0; i < perWriter; i++ {
+				for i := range perWriter {
 					id := fmt.Sprintf("e-%d", i%entities)
 					from := t0.AddDate(0, 0, (w*perWriter+i)%90)
 					to := from.AddDate(0, 0, 1+((w+i)%30))
 					_, err := l.Put(ctx, employee, id,
-						[]byte(fmt.Sprintf(`{"w":%d,"i":%d}`, w, i)),
+						fmt.Appendf(nil, `{"w":%d,"i":%d}`, w, i),
 						from, to,
 						Actor{ID: fmt.Sprintf("w-%d", w)})
 					if err != nil {
@@ -1385,11 +1387,9 @@ func TestConcurrentWrites(t *testing.T) {
 
 		// Concurrent readers, so that the race detector sees reads racing
 		// writes rather than only writes racing writes.
-		for r := 0; r < 4; r++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := 0; i < perWriter; i++ {
+		for range 4 {
+			wg.Go(func() {
+				for i := range perWriter {
 					id := fmt.Sprintf("e-%d", i%entities)
 					if _, err := l.History(ctx, employee, id, CurrentOnly()); err != nil {
 						errCh <- err
@@ -1404,7 +1404,7 @@ func TestConcurrentWrites(t *testing.T) {
 						return
 					}
 				}
-			}()
+			})
 		}
 
 		wg.Wait()

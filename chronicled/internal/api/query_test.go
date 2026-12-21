@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,11 +15,11 @@ import (
 // direct library walk visits, in the same order.
 func TestCursorPassThrough(t *testing.T) {
 	h := newHarness(t, false)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Seed through the library directly — same store the server writes.
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		entity := fmt.Sprintf("e-%d", i%3)
 		data := fmt.Sprintf(`{"n":%d}`, i)
 		if _, err := h.log.Put(ctx, "widget", entity, []byte(data),

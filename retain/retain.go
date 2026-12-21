@@ -258,9 +258,9 @@ func (s *sweeper) activeHolds(ctx context.Context, now time.Time) ([]chronicle.H
 		return nil, fmt.Errorf("retain: reading holds: %w", err)
 	}
 	active := all[:0:0]
-	for _, h := range all {
-		if h.ActiveAt(now) {
-			active = append(active, h)
+	for i := range all {
+		if all[i].ActiveAt(now) {
+			active = append(active, all[i])
 		}
 	}
 	return active, nil
@@ -269,85 +269,104 @@ func (s *sweeper) activeHolds(ctx context.Context, now time.Time) ([]chronicle.H
 // sweepKind walks one policy's kind in pages, deciding per record and
 // destroying per batch.
 func (s *sweeper) sweepKind(ctx context.Context, p Policy, now time.Time, holds []chronicle.Hold, execute bool) (KindReport, error) {
-	kr := KindReport{Kind: p.Kind, Cutoff: now.Add(-p.KeepFor)}
-
-	var (
-		cursor chronicle.Cursor
-		doomed []chronicle.Record
-	)
-	flush := func() error {
-		if len(doomed) == 0 || !execute {
-			doomed = doomed[:0]
-			return nil
-		}
-		if s.archive != nil {
-			if err := s.archive(ctx, doomed); err != nil {
-				return fmt.Errorf("retain: archive hook for kind %q: %w", p.Kind, err)
-			}
-		}
-		ids := make([]chronicle.RecordID, len(doomed))
-		for i, r := range doomed {
-			ids[i] = r.ID
-		}
-		if _, err := s.deleter.Delete(ctx, ids); err != nil {
-			return fmt.Errorf("retain: deleting %d records of kind %q: %w", len(ids), p.Kind, err)
-		}
-		doomed = doomed[:0]
-		return nil
+	k := &kindSweep{
+		sweeper: s,
+		policy:  p,
+		holds:   holds,
+		execute: execute,
+		report:  KindReport{Kind: p.Kind, Cutoff: now.Add(-p.KeepFor)},
 	}
-
+	var cursor chronicle.Cursor
 	for {
 		// The transaction-axis filter over-selects — it matches on TxFrom
-		// before the cutoff, current records included — and the loop narrows
-		// to the actual rule below. Deleting between pages is safe under
-		// keyset pagination: the cursor is a position, not an offset, and the
-		// deleted rows all sort at or before it.
+		// before the cutoff, current records included — and consider narrows
+		// to the actual rule. Deleting between pages is safe under keyset
+		// pagination: the cursor is a position, not an offset, and the deleted
+		// rows all sort at or before it.
 		page, next, err := s.store.Query(ctx, chronicle.Query{
 			Kind:  p.Kind,
-			Tx:    chronicle.Until(kr.Cutoff),
+			Tx:    chronicle.Until(k.report.Cutoff),
 			Limit: s.batch,
 			After: cursor,
 		})
 		if err != nil {
-			return kr, fmt.Errorf("retain: scanning kind %q: %w", p.Kind, err)
+			return k.report, fmt.Errorf("retain: scanning kind %q: %w", p.Kind, err)
 		}
-
-		for _, r := range page {
-			kr.Examined++
-			// Current belief is never eligible, whatever its age. The age
-			// that matters is how long the record has been superseded.
-			if r.IsCurrent() || r.TxTo.After(kr.Cutoff) {
-				continue
-			}
-			if hold := firstMatch(holds, r); hold != "" {
-				kr.Withheld = append(kr.Withheld, Withholding{RecordID: r.ID, HoldID: hold})
-				continue
-			}
-			kr.Deleted++
-			if _, chained := r.Meta[chronicle.MetaChain]; chained {
-				kr.Tombstones++
-			}
-			doomed = append(doomed, r)
-			if len(doomed) >= s.batch {
-				if err := flush(); err != nil {
-					return kr, err
-				}
+		for i := range page {
+			if err := k.consider(ctx, &page[i]); err != nil {
+				return k.report, err
 			}
 		}
-
 		if next.IsZero() {
 			break
 		}
 		cursor = next
 	}
-	return kr, flush()
+	return k.report, k.flush(ctx)
+}
+
+// kindSweep is the state of one sweepKind pass.
+type kindSweep struct {
+	*sweeper
+
+	policy  Policy
+	holds   []chronicle.Hold
+	execute bool
+	report  KindReport
+	doomed  []chronicle.Record
+}
+
+// consider decides one record, and destroys a full batch.
+func (k *kindSweep) consider(ctx context.Context, r *chronicle.Record) error {
+	k.report.Examined++
+	// Current belief is never eligible, whatever its age. The age that
+	// matters is how long the record has been superseded.
+	if r.IsCurrent() || r.TxTo.After(k.report.Cutoff) {
+		return nil
+	}
+	if hold := firstMatch(k.holds, r); hold != "" {
+		k.report.Withheld = append(k.report.Withheld, Withholding{RecordID: r.ID, HoldID: hold})
+		return nil
+	}
+	k.report.Deleted++
+	if _, chained := r.Meta[chronicle.MetaChain]; chained {
+		k.report.Tombstones++
+	}
+	k.doomed = append(k.doomed, *r)
+	if len(k.doomed) >= k.batch {
+		return k.flush(ctx)
+	}
+	return nil
+}
+
+// flush archives and deletes the doomed batch. In a dry run it only forgets
+// the batch.
+func (k *kindSweep) flush(ctx context.Context) error {
+	if len(k.doomed) == 0 || !k.execute {
+		k.doomed = k.doomed[:0]
+		return nil
+	}
+	if k.archive != nil {
+		if err := k.archive(ctx, k.doomed); err != nil {
+			return fmt.Errorf("retain: archive hook for kind %q: %w", k.policy.Kind, err)
+		}
+	}
+	ids := make([]chronicle.RecordID, len(k.doomed))
+	for i := range k.doomed {
+		ids[i] = k.doomed[i].ID
+	}
+	if _, err := k.deleter.Delete(ctx, ids); err != nil {
+		return fmt.Errorf("retain: deleting %d records of kind %q: %w", len(ids), k.policy.Kind, err)
+	}
+	k.doomed = k.doomed[:0]
+	return nil
 }
 
 // firstMatch returns the ID of the first hold matching the record, or "".
-func firstMatch(holds []chronicle.Hold, r chronicle.Record) string {
-	for _, h := range holds {
-		if h.Matches(r) {
-			return h.ID
+func firstMatch(holds []chronicle.Hold, r *chronicle.Record) string {
+	for i := range holds {
+		if holds[i].Matches(*r) {
+			return holds[i].ID
 		}
 	}
 	return ""

@@ -1,7 +1,6 @@
 package chronicle
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -20,7 +19,7 @@ func benchActor() Actor { return Actor{ID: "bench", Type: "service"} }
 // BenchmarkPutNoOverlap is the baseline: each write lands in fresh valid time
 // and supersedes nothing.
 func BenchmarkPutNoOverlap(b *testing.B) {
-	ctx := context.Background()
+	ctx := b.Context()
 	l := NewLog(NewMemStore())
 	data := []byte(`{"v":1}`)
 
@@ -36,7 +35,7 @@ func BenchmarkPutNoOverlap(b *testing.B) {
 // every write supersedes the current record and splits it. This is the
 // expensive shape: a scan, a supersession and up to three inserts per call.
 func BenchmarkPutHeavyOverlap(b *testing.B) {
-	ctx := context.Background()
+	ctx := b.Context()
 	l := NewLog(NewMemStore())
 	data := []byte(`{"v":1}`)
 
@@ -54,12 +53,12 @@ func BenchmarkPutHeavyOverlap(b *testing.B) {
 // already been split into many segments, so each write scans and supersedes
 // several records at once.
 func BenchmarkPutFragmented(b *testing.B) {
-	ctx := context.Background()
+	ctx := b.Context()
 	l := NewLog(NewMemStore())
 	data := []byte(`{"v":1}`)
 
 	// Lay down 200 adjacent one-hour segments.
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		from := t0.Add(time.Duration(i) * time.Hour)
 		if _, err := l.Put(ctx, employee, "e", data, from, from.Add(time.Hour), benchActor()); err != nil {
 			b.Fatal(err)
@@ -79,10 +78,10 @@ func BenchmarkPutFragmented(b *testing.B) {
 // so that as-of reads have a deep transaction history to search.
 func benchLogWithHistory(b *testing.B, n int) *Log {
 	b.Helper()
-	ctx := context.Background()
+	ctx := b.Context()
 	l := NewLog(NewMemStore())
 	data := []byte(`{"salary":50000,"title":"engineer","dept":"platform"}`)
-	for i := 0; i < n; i++ {
+	for range n {
 		if _, err := l.Put(ctx, employee, "e", data, t1, time.Time{}, benchActor()); err != nil {
 			b.Fatal(err)
 		}
@@ -93,7 +92,7 @@ func benchLogWithHistory(b *testing.B, n int) *Log {
 func BenchmarkGetAsOfLongHistory(b *testing.B) {
 	for _, n := range []int{100, 1000, 5000} {
 		b.Run(fmt.Sprintf("history=%d", n), func(b *testing.B) {
-			ctx := context.Background()
+			ctx := b.Context()
 			l := benchLogWithHistory(b, n)
 
 			b.ReportAllocs()
@@ -109,12 +108,12 @@ func BenchmarkGetAsOfLongHistory(b *testing.B) {
 // the history rather than at the end, which is the query a uni-temporal system
 // cannot answer at all.
 func BenchmarkGetAsOfMidHistory(b *testing.B) {
-	ctx := context.Background()
+	ctx := b.Context()
 	l := NewLog(NewMemStore())
 	data := []byte(`{"salary":50000}`)
 
 	var mid time.Time
-	for i := 0; i < 2000; i++ {
+	for i := range 2000 {
 		res, err := l.Put(ctx, employee, "e", data, t1, time.Time{}, benchActor())
 		if err != nil {
 			b.Fatal(err)
@@ -134,10 +133,10 @@ func BenchmarkGetAsOfMidHistory(b *testing.B) {
 func BenchmarkQueryPaginated(b *testing.B) {
 	for _, pageSize := range []int{10, 100, 1000} {
 		b.Run(fmt.Sprintf("page=%d", pageSize), func(b *testing.B) {
-			ctx := context.Background()
+			ctx := b.Context()
 			l := NewLog(NewMemStore())
 			data := []byte(`{"v":1}`)
-			for i := 0; i < 5000; i++ {
+			for i := range 5000 {
 				from := t0.Add(time.Duration(i) * time.Hour)
 				if _, err := l.Put(ctx, employee, fmt.Sprintf("e-%d", i%50), data, from, from.Add(time.Hour), benchActor()); err != nil {
 					b.Fatal(err)
@@ -165,10 +164,10 @@ func BenchmarkQueryPaginated(b *testing.B) {
 }
 
 func BenchmarkQueryFirstPage(b *testing.B) {
-	ctx := context.Background()
+	ctx := b.Context()
 	l := NewLog(NewMemStore())
 	data := []byte(`{"v":1}`)
-	for i := 0; i < 5000; i++ {
+	for i := range 5000 {
 		from := t0.Add(time.Duration(i) * time.Hour)
 		if _, err := l.Put(ctx, employee, fmt.Sprintf("e-%d", i%50), data, from, from.Add(time.Hour), benchActor()); err != nil {
 			b.Fatal(err)
@@ -183,10 +182,10 @@ func BenchmarkQueryFirstPage(b *testing.B) {
 }
 
 func BenchmarkTimeline(b *testing.B) {
-	ctx := context.Background()
+	ctx := b.Context()
 	l := NewLog(NewMemStore())
 	data := []byte(`{"v":1}`)
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		from := t0.Add(time.Duration(i) * time.Hour)
 		if _, err := l.Put(ctx, employee, "e", data, from, from.Add(time.Hour), benchActor()); err != nil {
 			b.Fatal(err)
@@ -201,7 +200,7 @@ func BenchmarkTimeline(b *testing.B) {
 }
 
 func BenchmarkDiff(b *testing.B) {
-	ctx := context.Background()
+	ctx := b.Context()
 	clock := NewFixedClock(t0)
 	l := NewLog(NewMemStore(), WithClock(clock))
 
@@ -234,13 +233,13 @@ func BenchmarkDiff(b *testing.B) {
 // point, so the walk decodes all of them: this is the linear cost the doc
 // comment promises, measured.
 func BenchmarkFieldHistoryLongHistory(b *testing.B) {
-	ctx := context.Background()
+	ctx := b.Context()
 	clock := NewFixedClock(t0)
 	l := NewLog(NewMemStore(), WithClock(clock))
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		clock.Set(t0.Add(time.Duration(i) * time.Hour))
 		if _, err := l.Correct(ctx, employee, "e",
-			[]byte(fmt.Sprintf(`{"salary":%d,"title":"engineer"}`, i)),
+			fmt.Appendf(nil, `{"salary":%d,"title":"engineer"}`, i),
 			t2, t4, benchActor()); err != nil {
 			b.Fatal(err)
 		}

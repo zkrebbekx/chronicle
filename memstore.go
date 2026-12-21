@@ -90,7 +90,7 @@ func (s *MemStore) Apply(ctx context.Context, req ApplyRequest) (time.Time, erro
 		return time.Time{}, err
 	}
 	if req.Plan == nil {
-		return time.Time{}, errors.New("chronicle: ApplyRequest needs a Plan")
+		return time.Time{}, errNoPlan
 	}
 	txAt := req.TxAt.UTC()
 
@@ -107,7 +107,11 @@ func (s *MemStore) Apply(ctx context.Context, req ApplyRequest) (time.Time, erro
 	if err != nil {
 		return time.Time{}, err
 	}
-	if err := s.supersedeLocked(w.Supersede, txAt, len(w.Insert) > 0); err != nil {
+	supersede := s.supersedeLocked
+	if len(w.Insert) > 0 {
+		supersede = s.supersedeSplitLocked
+	}
+	if err := supersede(w.Supersede, txAt); err != nil {
 		return time.Time{}, err
 	}
 	if err := s.insertLocked(w.Insert, txAt); err != nil {
@@ -116,98 +120,8 @@ func (s *MemStore) Apply(ctx context.Context, req ApplyRequest) (time.Time, erro
 	return txAt, nil
 }
 
-// currentLocked returns deep copies of the entity's current records whose
-// valid interval overlaps valid, in chronicle's total order.
-//
-// A zero entity means the write was not planned from existing state, and the
-// planner gets nothing rather than the whole log — see [ApplyRequest.Entity].
-func (s *MemStore) currentLocked(ref EntityRef, valid Interval) []Record {
-	if ref.Kind == "" && ref.EntityID == "" {
-		return nil
-	}
-	var out []Record
-	for _, idx := range s.byEntry[entityKey{kind: ref.Kind, entityID: ref.EntityID}] {
-		r := s.recs[idx]
-		if !r.IsCurrent() {
-			continue
-		}
-		if !valid.IsAlways() && !r.Valid().Overlaps(valid) {
-			continue
-		}
-		out = append(out, r.Clone())
-	}
-	slices.SortFunc(out, CompareRecords)
-	return out
-}
-
-// insertLocked adds records, stamping each with the write's transaction
-// instant. The stamp is not negotiable: transaction time is the store's to
-// assign, and honouring an incoming TxFrom would give callers a way to say when
-// the log appears to have learned something.
-func (s *MemStore) insertLocked(recs []Record, txFrom time.Time) error {
-	if s.closed {
-		return ErrClosed
-	}
-	for _, r := range recs {
-		if _, exists := s.byID[r.ID]; exists {
-			// Re-inserting an existing ID would duplicate history, and
-			// overwriting is not an option for an append-only log, so this
-			// keeps the original and moves on.
-			continue
-		}
-		clone := r.Clone()
-		clone.TxFrom = txFrom
-		s.recs = append(s.recs, clone)
-		idx := len(s.recs) - 1
-		s.byID[clone.ID] = idx
-		key := entityKey{kind: clone.Kind, entityID: clone.EntityID}
-		s.byEntry[key] = append(s.byEntry[key], idx)
-	}
-	return nil
-}
-
-// supersedeLocked closes the named records' transaction intervals. It never
-// rewrites a timestamp already assigned, which is what makes a retried write
-// safe.
-//
-// strict says the write also inserts records, and so is one half of a split.
-// Finding a target already closed then means the split was planned against a
-// pre-state that has since moved, and applying the other half would leave the
-// entity's timeline overlapping. That is [ErrConflict], not a no-op. A
-// supersession on its own stays idempotent.
-//
-// Validation runs over every target before anything is mutated, because the
-// contract on [ErrConflict] is that nothing was applied. A single pass that
-// closed records as it went would, on finding a stale target late in the list,
-// leave the earlier ones already closed — half a write, observable to every
-// reader from then on.
-func (s *MemStore) supersedeLocked(ids []RecordID, txTo time.Time, strict bool) error {
-	if s.closed {
-		return ErrClosed
-	}
-	if txTo.IsZero() {
-		return fmt.Errorf("chronicle: supersession with a zero transaction instant would leave records reading as current: %w", ErrZeroTxTime)
-	}
-	if strict {
-		for _, id := range ids {
-			idx, ok := s.byID[id]
-			if !ok {
-				return conflictf("record %s no longer exists", id)
-			}
-			if !s.recs[idx].TxTo.IsZero() {
-				return conflictf("record %s was already superseded", id)
-			}
-		}
-	}
-	for _, id := range ids {
-		idx, ok := s.byID[id]
-		if !ok || !s.recs[idx].TxTo.IsZero() {
-			continue
-		}
-		s.recs[idx].TxTo = txTo.UTC()
-	}
-	return nil
-}
+// errNoPlan is returned by [MemStore.Apply] for a request without a Plan.
+var errNoPlan = errors.New("chronicle: ApplyRequest needs a Plan")
 
 // Get implements [Store]. Where the log's non-overlap invariant holds at most
 // one record can match; if several somehow do, the earliest in chronicle's
@@ -274,14 +188,16 @@ func (s *MemStore) Query(ctx context.Context, q Query) ([]Record, Cursor, error)
 	// records that survive the limit are deep-copied, so paging a large log
 	// at a small page size does not clone the whole result set per page.
 	var matched []Record
-	for _, r := range s.candidatesLocked(q) {
-		if !q.Matches(r) {
+	candidates := s.candidatesLocked(q)
+	for i := range candidates {
+		r := &candidates[i]
+		if !q.Matches(*r) {
 			continue
 		}
-		if haveCursor && !key.After(r, q.Descending) {
+		if haveCursor && !key.After(*r, q.Descending) {
 			continue
 		}
-		matched = append(matched, r)
+		matched = append(matched, *r)
 	}
 
 	slices.SortFunc(matched, func(a, b Record) int {
@@ -304,6 +220,117 @@ func (s *MemStore) Query(ctx context.Context, q Query) ([]Record, Cursor, error)
 		return out, EncodeCursor(out[len(out)-1]), nil
 	}
 	return out, NoCursor, nil
+}
+
+// currentLocked returns deep copies of the entity's current records whose
+// valid interval overlaps valid, in chronicle's total order.
+//
+// A zero entity means the write was not planned from existing state, and the
+// planner gets nothing rather than the whole log — see [ApplyRequest.Entity].
+func (s *MemStore) currentLocked(ref EntityRef, valid Interval) []Record {
+	if ref.Kind == "" && ref.EntityID == "" {
+		return nil
+	}
+	var out []Record
+	for _, idx := range s.byEntry[entityKey{kind: ref.Kind, entityID: ref.EntityID}] {
+		r := s.recs[idx]
+		if !r.IsCurrent() {
+			continue
+		}
+		if !valid.IsAlways() && !r.Valid().Overlaps(valid) {
+			continue
+		}
+		out = append(out, r.Clone())
+	}
+	slices.SortFunc(out, CompareRecords)
+	return out
+}
+
+// insertLocked adds records, stamping each with the write's transaction
+// instant. The stamp is not negotiable: transaction time is the store's to
+// assign, and honouring an incoming TxFrom would give callers a way to say when
+// the log appears to have learned something.
+func (s *MemStore) insertLocked(recs []Record, txFrom time.Time) error {
+	if s.closed {
+		return ErrClosed
+	}
+	for i := range recs {
+		r := &recs[i]
+		if _, exists := s.byID[r.ID]; exists {
+			// Re-inserting an existing ID would duplicate history, and
+			// overwriting is not an option for an append-only log, so this
+			// keeps the original and moves on.
+			continue
+		}
+		clone := r.Clone()
+		clone.TxFrom = txFrom
+		s.recs = append(s.recs, clone)
+		idx := len(s.recs) - 1
+		s.byID[clone.ID] = idx
+		key := entityKey{kind: clone.Kind, entityID: clone.EntityID}
+		s.byEntry[key] = append(s.byEntry[key], idx)
+	}
+	return nil
+}
+
+// supersedeLocked closes the named records' transaction intervals. It never
+// rewrites a timestamp already assigned, which is what makes a retried write
+// safe: a supersession on its own is idempotent.
+func (s *MemStore) supersedeLocked(ids []RecordID, txTo time.Time) error {
+	if err := s.checkSupersedeLocked(txTo); err != nil {
+		return err
+	}
+	s.closeLocked(ids, txTo)
+	return nil
+}
+
+// supersedeSplitLocked is supersedeLocked for a write that also inserts
+// records, and so is one half of a split. Finding a target already closed then
+// means the split was planned against a pre-state that has since moved, and
+// applying the other half would leave the entity's timeline overlapping. That
+// is [ErrConflict], not a no-op.
+//
+// Validation runs over every target before anything is mutated, because the
+// contract on [ErrConflict] is that nothing was applied. A single pass that
+// closed records as it went would, on finding a stale target late in the list,
+// leave the earlier ones already closed — half a write, observable to every
+// reader from then on.
+func (s *MemStore) supersedeSplitLocked(ids []RecordID, txTo time.Time) error {
+	if err := s.checkSupersedeLocked(txTo); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		idx, ok := s.byID[id]
+		if !ok {
+			return conflictf("record %s no longer exists", id)
+		}
+		if !s.recs[idx].TxTo.IsZero() {
+			return conflictf("record %s was already superseded", id)
+		}
+	}
+	s.closeLocked(ids, txTo)
+	return nil
+}
+
+func (s *MemStore) checkSupersedeLocked(txTo time.Time) error {
+	if s.closed {
+		return ErrClosed
+	}
+	if txTo.IsZero() {
+		return fmt.Errorf("chronicle: supersession with a zero transaction instant would leave records reading as current: %w", ErrZeroTxTime)
+	}
+	return nil
+}
+
+// closeLocked sets TxTo on every named record that is still open.
+func (s *MemStore) closeLocked(ids []RecordID, txTo time.Time) {
+	for _, id := range ids {
+		idx, ok := s.byID[id]
+		if !ok || !s.recs[idx].TxTo.IsZero() {
+			continue
+		}
+		s.recs[idx].TxTo = txTo.UTC()
+	}
 }
 
 // candidatesLocked narrows the scan using the per-entity index when the query

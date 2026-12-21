@@ -1,0 +1,20 @@
+id: no-time-now-in-library
+language: go
+severity: error
+message: Read the time from the injected clock, not time.Now.
+note: This library takes a clock so callers and tests control time.
+ignores:
+  - "**/*_test.go"
+  - "cmd/**"
+  - "**/cmd/**"
+  - "examples/**"
+  - "**/examples/**"
+rule:
+  any:
+    - pattern: time.Now()
+    - pattern:
+        context: "func _() { time.Since($$$) }"
+        selector: call_expression
+    - pattern:
+        context: "func _() { time.Until($$$) }"
+        selector: call_expression

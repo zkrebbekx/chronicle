@@ -1,6 +1,7 @@
 package chronicle
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -17,7 +18,7 @@ func newShredLog(t *testing.T) (*Log, *MemStore, *MemKeyring, *FixedClock) {
 }
 
 func TestShredding(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	plaintext := `{"name":"Alice","salary":50000}`
 
 	t.Run("given a write for a subject", func(t *testing.T) {
@@ -335,7 +336,7 @@ func TestShredding(t *testing.T) {
 				if !after.Intact() {
 					t.Fatalf("divergence = %+v; shredding must not break tamper evidence", after.Divergence)
 				}
-				if string(after.Head) != string(before.Head) {
+				if !bytes.Equal(after.Head, before.Head) {
 					t.Fatal("destroying a key changed the chain head")
 				}
 			})
@@ -360,7 +361,7 @@ func TestSealPrimitives(t *testing.T) {
 
 	t.Run("given a cancelled context", func(t *testing.T) {
 		l, _, _, _ := newShredLog(t)
-		cctx, cancel := context.WithCancel(context.Background())
+		cctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		t.Run("when Decrypt is called", func(t *testing.T) {
 			t.Run("then it reports the context error", func(t *testing.T) {
@@ -373,7 +374,7 @@ func TestSealPrimitives(t *testing.T) {
 }
 
 func TestMemKeyring(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a fresh keyring", func(t *testing.T) {
 		k := NewMemKeyring()
@@ -391,7 +392,7 @@ func TestMemKeyring(t *testing.T) {
 				if len(first) != KeySize {
 					t.Fatalf("key length = %d; want %d", len(first), KeySize)
 				}
-				if string(first) != string(second) {
+				if !bytes.Equal(first, second) {
 					t.Fatal("the same subject got two different keys")
 				}
 			})
@@ -400,14 +401,14 @@ func TestMemKeyring(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Key failed: %v", err)
 				}
-				if string(other) == string(first) {
+				if bytes.Equal(other, first) {
 					t.Fatal("two subjects share a key; destroying one would shred the other")
 				}
 			})
 			t.Run("then mutating a returned key does not corrupt the ring", func(t *testing.T) {
 				first[0] ^= 0xff
 				again, _ := k.Key(ctx, "s1")
-				if string(again) == string(first) {
+				if bytes.Equal(again, first) {
 					t.Fatal("a returned key aliases the stored one")
 				}
 			})
@@ -449,7 +450,7 @@ func TestMemKeyring(t *testing.T) {
 		})
 
 		t.Run("when the context is cancelled", func(t *testing.T) {
-			cctx, cancel := context.WithCancel(context.Background())
+			cctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			t.Run("then both operations report it", func(t *testing.T) {
 				if _, err := k.Key(cctx, "s"); !errors.Is(err, context.Canceled) {

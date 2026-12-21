@@ -1,6 +1,7 @@
 package chronicle
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -14,6 +15,7 @@ import (
 // store, promoted.
 type tamperQuery struct {
 	*MemStore
+
 	fn func(*Record)
 }
 
@@ -55,7 +57,7 @@ func putAt(t *testing.T, l *Log, clock *FixedClock, id, data string, from, to ti
 
 func verify(t *testing.T, s Store, entityID string) VerifyReport {
 	t.Helper()
-	rep, err := NewLog(s).Verify(context.Background(), employee, entityID)
+	rep, err := NewLog(s).Verify(t.Context(), employee, entityID)
 	if err != nil {
 		t.Fatalf("Verify failed: %v", err)
 	}
@@ -63,7 +65,7 @@ func verify(t *testing.T, s Store, entityID string) VerifyReport {
 }
 
 func TestChainVerify(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an entity written under chaining", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)
@@ -95,7 +97,7 @@ func TestChainVerify(t *testing.T) {
 				if err != nil {
 					t.Fatalf("ChainHead failed: %v", err)
 				}
-				if string(head) != string(rep.Head) {
+				if !bytes.Equal(head, rep.Head) {
 					t.Fatal("ChainHead disagrees with the verified head")
 				}
 			})
@@ -267,7 +269,7 @@ func TestChainTamperDetection(t *testing.T) {
 		putAt(t, l, clock, "e1", `{"v":1}`, t1, t4)
 		putAt(t, l, clock, "e1", `{"v":2}`, t2, t3)
 		putAt(t, l, clock, "e1", `{"v":3}`, t3, t5)
-		recs, err := l.History(context.Background(), employee, "e1")
+		recs, err := l.History(t.Context(), employee, "e1")
 		if err != nil {
 			t.Fatalf("History failed: %v", err)
 		}
@@ -387,7 +389,7 @@ func TestChainTamperDetection(t *testing.T) {
 	t.Run("given a chained record deleted without a tombstone", func(t *testing.T) {
 		store, recs := seed(t)
 		// recs[0] is superseded; delete it for real, then hide the tombstone.
-		if _, err := store.Delete(context.Background(), []RecordID{recs[0].ID}); err != nil {
+		if _, err := store.Delete(t.Context(), []RecordID{recs[0].ID}); err != nil {
 			t.Fatalf("Delete failed: %v", err)
 		}
 		t.Run("when it is verified through a store that kept no tombstone", func(t *testing.T) {
@@ -414,7 +416,7 @@ func TestChainTamperDetection(t *testing.T) {
 
 	t.Run("given a tombstone whose hash was lost", func(t *testing.T) {
 		store, recs := seed(t)
-		if _, err := store.Delete(context.Background(), []RecordID{recs[0].ID}); err != nil {
+		if _, err := store.Delete(t.Context(), []RecordID{recs[0].ID}); err != nil {
 			t.Fatalf("Delete failed: %v", err)
 		}
 		// Corrupt the tombstone in place.
@@ -441,7 +443,7 @@ func TestChainTamperDetection(t *testing.T) {
 // chain, destroy its middle on schedule, verify across the gap, then tamper
 // with a survivor and watch verification name it.
 func TestChainSurvivesRetention(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a chained entity whose middle history was retention-deleted", func(t *testing.T) {
 		l, store, clock := newChainedLog(t)

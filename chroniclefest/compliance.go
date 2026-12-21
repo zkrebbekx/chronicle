@@ -1,7 +1,7 @@
 package chroniclefest
 
 import (
-	"context"
+	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -81,7 +81,8 @@ func seedSupersededPair(t T, s chronicle.Store, entityID string) (tx1, tx2 time.
 		Insert: []chronicle.Record{{
 			ID: chronicle.RecordID("cur-" + entityID), Kind: employee, EntityID: entityID,
 			Data: []byte("v2"), ValidFrom: feb, Actor: alice,
-		}}})})
+		}},
+	})})
 	return tx1, tx2
 }
 
@@ -90,7 +91,7 @@ func seedSupersededPair(t T, s chronicle.Store, entityID string) (tx1, tx2 time.
 // ---------------------------------------------------------------------------
 
 func runDeletion(t T, newStore Factory) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a superseded and a current record", func(t T) {
 		s := newStore(t)
@@ -174,7 +175,8 @@ func runDeletion(t T, newStore Factory) {
 			Supersede: []chronicle.RecordID{"ch-1", "ch-2"},
 			Insert: []chronicle.Record{{
 				ID: "ch-3", Kind: employee, EntityID: "e1", Data: []byte("v2"), ValidFrom: feb, Actor: alice,
-			}}})})
+			}},
+		})})
 		stored := byID(t, s, "ch-1")
 
 		t.Run("when they are deleted", func(t T) {
@@ -237,7 +239,7 @@ func runDeletion(t T, newStore Factory) {
 // ---------------------------------------------------------------------------
 
 func runHolds(t T, newStore Factory) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a hold placed with a backdated effective instant", func(t T) {
 		s := newStore(t)
@@ -375,7 +377,7 @@ func runHolds(t T, newStore Factory) {
 // ---------------------------------------------------------------------------
 
 func runKeyring(t T, newKeyring KeyringFactory) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a fresh keyring", func(t T) {
 		k := newKeyring(t)
@@ -393,7 +395,7 @@ func runKeyring(t T, newKeyring KeyringFactory) {
 			})
 			t.Run("then the key is stable across calls", func(t T) {
 				again, err := k.Key(ctx, "subject-1")
-				if err != nil || string(again) != string(first) {
+				if err != nil || !bytes.Equal(again, first) {
 					t.Fatalf("Key = (%x, %v); want the same key back — an unstable key makes "+
 						"every earlier ciphertext unreadable", again, err)
 				}
@@ -403,7 +405,7 @@ func runKeyring(t T, newKeyring KeyringFactory) {
 				if err != nil {
 					t.Fatalf("Key failed: %v", err)
 				}
-				if string(other) == string(first) {
+				if bytes.Equal(other, first) {
 					t.Fatal("two subjects share one key; destroying either would shred both")
 				}
 			})

@@ -1,6 +1,7 @@
 package pgstore_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -47,7 +48,7 @@ func newKeyring(t fixtureT, db *sql.DB) *pgstore.Keyring {
 // behind chronicle's back — that verification must catch.
 func TestComplianceEndToEnd(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a chained log over Postgres with sweepable history", func(t *testing.T) {
 		store, schema := newStoreNamed(t, db)
@@ -216,7 +217,7 @@ func TestComplianceEndToEnd(t *testing.T) {
 // process look like.
 func TestHoldsAcrossConnections(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a hold placed through one connection", func(t *testing.T) {
 		store, schema := newStoreNamed(t, db)
@@ -250,7 +251,7 @@ func TestHoldsAcrossConnections(t *testing.T) {
 // adapter plumbing that the conformance suites cannot reach.
 func TestKeyringMigrateIdempotent(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a migrated keyring", func(t *testing.T) {
 		k := newKeyring(t, db)
@@ -268,7 +269,7 @@ func TestKeyringMigrateIdempotent(t *testing.T) {
 			}
 			t.Run("then both see one key", func(t *testing.T) {
 				again, err := k.Key(ctx, "s1")
-				if err != nil || string(again) != string(first) {
+				if err != nil || !bytes.Equal(again, first) {
 					t.Fatalf("Key = %v; want the same key", err)
 				}
 			})
@@ -278,7 +279,7 @@ func TestKeyringMigrateIdempotent(t *testing.T) {
 
 func TestComplianceValidation(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given identifier limits", func(t *testing.T) {
 		long := strings.Repeat("x", 60)
@@ -324,7 +325,7 @@ func TestComplianceValidation(t *testing.T) {
 	t.Run("given a cancelled context", func(t *testing.T) {
 		store := newStore(t, db)
 		k := newKeyring(t, db)
-		cctx, cancel := context.WithCancel(context.Background())
+		cctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		t.Run("when the compliance surface is used", func(t *testing.T) {
 			t.Run("then every operation reports it", func(t *testing.T) {
@@ -371,7 +372,7 @@ func TestComplianceValidation(t *testing.T) {
 // broken store would destroy exactly what a hold protects.
 func TestComplianceSadPaths(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a store and keyring over an unmigrated schema", func(t *testing.T) {
 		schema := fmt.Sprintf("chronicle_bare_%d_%d", os.Getpid(), schemaSeq.Add(1))

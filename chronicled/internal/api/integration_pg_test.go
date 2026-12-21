@@ -13,7 +13,6 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"github.com/zkrebbekx/chronicle"
 	"github.com/zkrebbekx/chronicle/pgstore"
 )
@@ -191,12 +190,12 @@ func TestPGFieldHistoryFlagship(t *testing.T) {
 // with keyset pagination pushed down into SQL.
 func TestPGCursorPassThrough(t *testing.T) {
 	h := pgHarness(t, false)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		if _, err := h.log.Put(ctx, "widget", fmt.Sprintf("e-%d", i%3),
-			[]byte(fmt.Sprintf(`{"n":%d}`, i)), base.AddDate(0, 0, i), time.Time{}, writerActor); err != nil {
+			fmt.Appendf(nil, `{"n":%d}`, i), base.AddDate(0, 0, i), time.Time{}, writerActor); err != nil {
 			t.Fatalf("seed %d: %v", i, err)
 		}
 	}

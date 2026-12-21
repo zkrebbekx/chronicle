@@ -11,6 +11,7 @@ package auth
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 
 	"github.com/zkrebbekx/chronicle"
@@ -59,15 +60,15 @@ type entry struct {
 // itself depends on.
 func New(creds []Credential) (*Authenticator, error) {
 	if len(creds) == 0 {
-		return nil, fmt.Errorf("auth: no credentials configured")
+		return nil, errors.New("auth: no credentials configured")
 	}
 	a := &Authenticator{entries: make([]entry, 0, len(creds))}
 	for _, c := range creds {
 		if c.Token == "" {
-			return nil, fmt.Errorf("auth: empty token")
+			return nil, errors.New("auth: empty token")
 		}
 		if c.Principal.Actor.ID == "" {
-			return nil, fmt.Errorf("auth: token has no actor ID")
+			return nil, errors.New("auth: token has no actor ID")
 		}
 		if c.Principal.Role != RoleWriter && c.Principal.Role != RoleAdmin {
 			return nil, fmt.Errorf("auth: unknown role %q", c.Principal.Role)

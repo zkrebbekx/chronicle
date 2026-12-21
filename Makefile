@@ -1,4 +1,4 @@
-.PHONY: test cover cover-pg cover-chronicled fuzz bench lint fmt vet tidy clean help
+.PHONY: test cover cover-pg cover-chronicled fuzz bench lint check fmt vet tidy clean help
 
 test: ## Run unit tests with race detector (pgstore/chronicled skip integration without CHRONICLE_TEST_DSN)
 	go test -race -timeout 120s ./...
@@ -26,10 +26,31 @@ bench: ## Run benchmarks
 	go test -run=^$$ -bench=. -benchmem ./...
 	cd pgstore && go test -run=^$$ -bench=. -benchmem -benchtime=200x -timeout 600s ./...
 
-lint: ## Run golangci-lint on every module (must be installed)
+lint: ## Run golangci-lint and the ast-grep rules (both must be installed)
 	golangci-lint run
-	cd pgstore && golangci-lint run
-	cd chronicled && golangci-lint run
+	GOOS=js GOARCH=wasm golangci-lint run
+	(cd chronicled && golangci-lint run)
+	(cd examples && golangci-lint run)
+	(cd pgstore && golangci-lint run)
+	ast-grep test --skip-snapshot-tests
+	ast-grep scan
+
+check: lint test ## Run every CI check that does not need the network
+	go mod tidy -diff
+	(cd chronicled && go mod tidy -diff)
+	(cd examples && go mod tidy -diff)
+	(cd pgstore && go mod tidy -diff)
+	test -z "$$(gofmt -s -l .)"
+	go vet ./...
+	GOOS=js GOARCH=wasm go vet ./...
+	(cd chronicled && go vet ./...)
+	(cd examples && go vet ./...)
+	(cd pgstore && go vet ./...)
+	go fix -diff ./...
+	GOOS=js GOARCH=wasm go fix -diff ./...
+	(cd chronicled && go fix -diff ./...)
+	(cd examples && go fix -diff ./...)
+	(cd pgstore && go fix -diff ./...)
 
 fmt: ## Format code
 	gofmt -s -w .

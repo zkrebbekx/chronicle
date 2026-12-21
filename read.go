@@ -342,7 +342,7 @@ func (l *Log) getOrNil(ctx context.Context, kind, entityID string, as As) (*Reco
 	})
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // nil is "absent", which is what Diff compares against.
 		}
 		return nil, err
 	}
