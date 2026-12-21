@@ -198,7 +198,8 @@ func (s *Server) handleWrite(w http.ResponseWriter, r *http.Request, correct boo
 	// Compact the data so equivalent submissions store identical bytes; the
 	// hash chain, when enabled, covers the bytes as stored.
 	var compact bytes.Buffer
-	if err := json.Compact(&compact, req.Data); err != nil {
+	err = json.Compact(&compact, req.Data)
+	if err != nil {
 		s.respondError(w, r, badRequest("invalid_body", "data is not valid JSON: "+err.Error()))
 		return
 	}
@@ -265,56 +266,64 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
+	opts, err := historyOptions(r.URL.Query())
+	if err != nil {
+		s.respondError(w, r, err)
+		return
+	}
+	recs, err := s.log.History(r.Context(), kind, entity, opts...)
+	if err != nil {
+		s.respondError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, recordsResponse{Records: toRecordDTOs(recs)})
+}
+
+// historyOptions turns the query parameters of a history request into
+// [chronicle.HistoryOption] values.
+func historyOptions(q url.Values) ([]chronicle.HistoryOption, error) {
 	var opts []chronicle.HistoryOption
 
 	currentOnly, err := queryBool(q, "currentOnly")
 	if err != nil {
-		s.respondError(w, r, err)
-		return
+		return nil, err
 	}
 	if currentOnly {
 		opts = append(opts, chronicle.CurrentOnly())
 	}
 	descending, err := queryBool(q, "descending")
 	if err != nil {
-		s.respondError(w, r, err)
-		return
+		return nil, err
 	}
 	if descending {
 		opts = append(opts, chronicle.Descending())
 	}
 	validFrom, err := queryTime(q, "validFrom")
 	if err != nil {
-		s.respondError(w, r, err)
-		return
+		return nil, err
 	}
 	validTo, err := queryTime(q, "validTo")
 	if err != nil {
-		s.respondError(w, r, err)
-		return
+		return nil, err
 	}
 	if !validFrom.IsZero() || !validTo.IsZero() {
 		opts = append(opts, chronicle.InValidRange(chronicle.Between(validFrom, validTo)))
 	}
 	txFrom, err := queryTime(q, "txFrom")
 	if err != nil {
-		s.respondError(w, r, err)
-		return
+		return nil, err
 	}
 	txTo, err := queryTime(q, "txTo")
 	if err != nil {
-		s.respondError(w, r, err)
-		return
+		return nil, err
 	}
 	if !txFrom.IsZero() || !txTo.IsZero() {
 		opts = append(opts, chronicle.InTxRange(chronicle.Between(txFrom, txTo)))
 	}
 	if v := q.Get("intent"); v != "" {
-		intent, err := parseIntent(v)
-		if err != nil {
-			s.respondError(w, r, err)
-			return
+		intent, parseErr := parseIntent(v)
+		if parseErr != nil {
+			return nil, parseErr
 		}
 		opts = append(opts, chronicle.WithIntent(intent))
 	}
@@ -322,20 +331,14 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		opts = append(opts, chronicle.ByActor(v))
 	}
 	if v := q.Get("limit"); v != "" {
-		n, err := parseLimit(v)
-		if err != nil {
-			s.respondError(w, r, err)
-			return
+		n, parseErr := parseLimit(v)
+		if parseErr != nil {
+			return nil, parseErr
 		}
 		opts = append(opts, chronicle.Limit(n))
 	}
 
-	recs, err := s.log.History(r.Context(), kind, entity, opts...)
-	if err != nil {
-		s.respondError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, recordsResponse{Records: toRecordDTOs(recs)})
+	return opts, nil
 }
 
 // handleTimeline is GET /v1/{kind}/{entity}/timeline?txAt=: the valid-time
@@ -536,9 +539,9 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	query.Tx = chronicle.Between(tf, tt)
 	if v := q.Get("limit"); v != "" {
-		n, err := parseLimit(v)
-		if err != nil {
-			s.respondError(w, r, err)
+		n, parseErr := parseLimit(v)
+		if parseErr != nil {
+			s.respondError(w, r, parseErr)
 			return
 		}
 		query.Limit = n

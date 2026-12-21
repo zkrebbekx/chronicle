@@ -10,6 +10,11 @@ import (
 	"github.com/zkrebbekx/chronicle/retain"
 )
 
+// Errors that this file's tests inject.
+var (
+	errPqConstraintViolatedOnTable = errors.New("pq: constraint violated on table secrets")
+)
+
 // TestErrorMapping is the sentinel-by-sentinel contract. The expectations are
 // written out independently of the table in errors.go, so changing a mapping
 // requires changing it twice — once in the code, once here, deliberately.
@@ -74,7 +79,7 @@ func TestErrorMapping(t *testing.T) {
 	}
 
 	// An unrecognised error is a generic 500 — nothing internal leaks.
-	if status, code, known := mapError(errors.New("pq: constraint violated on table secrets")); known ||
+	if status, code, known := mapError(errPqConstraintViolatedOnTable); known ||
 		status != http.StatusInternalServerError || code != "internal" {
 		t.Fatalf("unknown error = (%d, %q, %v), want unknown 500 internal", status, code, known)
 	}

@@ -16,6 +16,11 @@ import (
 	"github.com/zkrebbekx/chronicle/pgstore"
 )
 
+// Errors that this file's tests inject.
+var (
+	errCallerChangedItsMind = errors.New("the caller changed its mind")
+)
+
 // TestNew covers configuration, which is the part of the adapter that runs
 // before there is a database to talk to and so has to be right on its own.
 func TestNew(t *testing.T) {
@@ -224,13 +229,14 @@ func TestMigrate(t *testing.T) {
 				}
 			})
 			t.Run("then the two hold separate logs", func(t *testing.T) {
-				if _, err := second.Apply(ctx, chronicle.ApplyRequest{
+				_, err := second.Apply(ctx, chronicle.ApplyRequest{
 					Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 					Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
 						ID: "only-in-second", Kind: "employee", EntityID: "e1",
 						ValidFrom: march, Actor: alice,
 					}}}),
-				}); err != nil {
+				})
+				if err != nil {
 					t.Fatalf("Apply failed: %v", err)
 				}
 				recs, _, err := second.Query(ctx, chronicle.Query{})
@@ -296,12 +302,13 @@ func TestMigrate(t *testing.T) {
 				if err != nil {
 					t.Fatalf("New failed: %v", err)
 				}
-				if _, err := store.Apply(ctx, chronicle.ApplyRequest{
+				_, err = store.Apply(ctx, chronicle.ApplyRequest{
 					Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 					Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
 						ID: "boot-1", Kind: "employee", EntityID: "e1", ValidFrom: march, Actor: alice,
 					}}}),
-				}); err != nil {
+				})
+				if err != nil {
 					t.Fatalf("Apply after concurrent migration failed: %v", err)
 				}
 			})
@@ -328,7 +335,7 @@ func TestApplyEdgeCases(t *testing.T) {
 
 	t.Run("given a plan that fails", func(t *testing.T) {
 		store := newStore(t, db)
-		want := errors.New("the caller changed its mind")
+		want := errCallerChangedItsMind
 		t.Run("when it is applied", func(t *testing.T) {
 			_, err := store.Apply(ctx, chronicle.ApplyRequest{
 				Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
@@ -397,9 +404,10 @@ func TestApplyEdgeCases(t *testing.T) {
 		}
 		t.Run("when it is applied", func(t *testing.T) {
 			t.Run("then every record lands", func(t *testing.T) {
-				if _, err := store.Apply(ctx, chronicle.ApplyRequest{
+				_, err := store.Apply(ctx, chronicle.ApplyRequest{
 					Plan: chronicle.StaticWrite(chronicle.Write{Insert: recs}),
-				}); err != nil {
+				})
+				if err != nil {
 					t.Fatalf("Apply failed: %v", err)
 				}
 				if got := countRows(ctx, t, db, store.Table()); got != n {
@@ -527,10 +535,11 @@ func TestApplyEdgeCases(t *testing.T) {
 		// any read, and without the extended floor the close would produce
 		// tx_to <= tx_from and a constraint violation.
 		store := newStore(t, db)
-		if _, err := db.ExecContext(ctx, `INSERT INTO `+store.Table()+
+		_, err := db.ExecContext(ctx, `INSERT INTO `+store.Table()+
 			` (id, kind, entity_id, valid_from, tx_from, actor_id) VALUES `+
 			`('future', 'employee', 'e1', $1, clock_timestamp() + interval '1 hour', 'u-alice')`,
-			march); err != nil {
+			march)
+		if err != nil {
 			t.Fatalf("seeding the future record: %v", err)
 		}
 
@@ -553,8 +562,9 @@ func TestApplyEdgeCases(t *testing.T) {
 			t.Run("then the closed record keeps a non-empty transaction interval", func(t *testing.T) {
 				var open bool
 				var txFrom, txTo time.Time
-				if qerr := db.QueryRowContext(ctx, `SELECT tx_to IS NULL, tx_from, COALESCE(tx_to, 'epoch') FROM `+
-					store.Table()+` WHERE id = 'future'`).Scan(&open, &txFrom, &txTo); qerr != nil {
+				qerr := db.QueryRowContext(ctx, `SELECT tx_to IS NULL, tx_from, COALESCE(tx_to, 'epoch') FROM `+
+					store.Table()+` WHERE id = 'future'`).Scan(&open, &txFrom, &txTo)
+				if qerr != nil {
 					t.Fatalf("reading the superseded record: %v", qerr)
 				}
 				if open {

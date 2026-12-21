@@ -40,23 +40,26 @@ var scenarios = map[string]*scenario{
 		run: func(e *engine) error {
 			// March: HR records Alice's salary, effective March 1.
 			e.clock.Set(day(2024, time.March, 15))
-			if _, err := e.write(false, "employee", "alice",
+			_, err := e.write(false, "employee", "alice",
 				[]byte(`{"salary":100}`), day(2024, time.March, 1), time.Time{},
-				"Dana (HR)", "Initial salary on record"); err != nil {
+				"Dana (HR)", "Initial salary on record")
+			if err != nil {
 				return err
 			}
 			// June: a genuine merit raise, effective June 1. Splits the timeline.
 			e.clock.Set(day(2024, time.June, 10))
-			if _, err := e.write(false, "employee", "alice",
+			_, err = e.write(false, "employee", "alice",
 				[]byte(`{"salary":120}`), day(2024, time.June, 1), time.Time{},
-				"Dana (HR)", "Merit raise effective June 1"); err != nil {
+				"Dana (HR)", "Merit raise effective June 1")
+			if err != nil {
 				return err
 			}
 			// July: we discover March–May was mis-entered — it was 110, not 100.
 			e.clock.Set(day(2024, time.July, 5))
-			if _, err := e.write(true, "employee", "alice",
+			_, err = e.write(true, "employee", "alice",
 				[]byte(`{"salary":110}`), day(2024, time.March, 1), day(2024, time.June, 1),
-				"Reyes (Payroll)", "Mar-May was 110, not 100 (data-entry error)"); err != nil {
+				"Reyes (Payroll)", "Mar-May was 110, not 100 (data-entry error)")
+			if err != nil {
 				return err
 			}
 			return nil
@@ -74,15 +77,17 @@ var scenarios = map[string]*scenario{
 		FocusValid: day(2024, time.October, 1),
 		run: func(e *engine) error {
 			e.clock.Set(day(2024, time.February, 1))
-			if _, err := e.write(false, "person", "bob",
+			_, err := e.write(false, "person", "bob",
 				[]byte(`{"city":"Denver","state":"CO"}`), day(2020, time.January, 1), time.Time{},
-				"Sam (Records)", "Address on file"); err != nil {
+				"Sam (Records)", "Address on file")
+			if err != nil {
 				return err
 			}
 			e.clock.Set(day(2024, time.September, 15))
-			if _, err := e.write(false, "person", "bob",
+			_, err = e.write(false, "person", "bob",
 				[]byte(`{"city":"Austin","state":"TX"}`), day(2024, time.September, 1), time.Time{},
-				"Sam (Records)", "Moved to Austin, effective September 1"); err != nil {
+				"Sam (Records)", "Moved to Austin, effective September 1")
+			if err != nil {
 				return err
 			}
 			return nil
@@ -100,15 +105,17 @@ var scenarios = map[string]*scenario{
 		FocusValid: day(2024, time.June, 1),
 		run: func(e *engine) error {
 			e.clock.Set(day(2024, time.April, 1))
-			if _, err := e.write(false, "employee", "carol",
+			_, err := e.write(false, "employee", "carol",
 				[]byte(`{"salary":90,"bonus":10}`), day(2024, time.January, 1), time.Time{},
-				"Dana (HR)", "Compensation on record"); err != nil {
+				"Dana (HR)", "Compensation on record")
+			if err != nil {
 				return err
 			}
 			e.clock.Set(day(2024, time.May, 1))
-			if _, err := e.write(true, "employee", "carol",
+			_, err = e.write(true, "employee", "carol",
 				[]byte(`{"salary":90}`), day(2024, time.January, 1), time.Time{},
-				"Reyes (Payroll)", "Bonus was recorded in error; removed"); err != nil {
+				"Reyes (Payroll)", "Bonus was recorded in error; removed")
+			if err != nil {
 				return err
 			}
 			return nil

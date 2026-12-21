@@ -134,6 +134,28 @@ func (k *Keyring) Key(ctx context.Context, subject string) ([]byte, error) {
 	return key, nil
 }
 
+// DestroyKey implements [chronicle.Keyring]. The row survives with the key
+// nulled, which is the marker that keeps destruction terminal; a subject that
+// never had a key gets the marker directly. COALESCE keeps the first
+// destruction's timestamp across repeats.
+func (k *Keyring) DestroyKey(ctx context.Context, subject string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if subject == "" {
+		return &chronicle.KeyError{Err: errEmptySubject}
+	}
+	_, err := k.db.ExecContext(ctx,
+		`INSERT INTO `+k.qualified+` AS keys (subject, key, destroyed_at) VALUES ($1, NULL, clock_timestamp())`+
+			` ON CONFLICT (subject) DO UPDATE SET key = NULL,`+
+			` destroyed_at = COALESCE(keys.destroyed_at, clock_timestamp())`,
+		subject)
+	if err != nil {
+		return &chronicle.KeyError{Subject: subject, Err: err}
+	}
+	return nil
+}
+
 // lookup reads a subject's row, translating a destroyed subject into
 // [chronicle.ErrKeyDestroyed].
 func (k *Keyring) lookup(ctx context.Context, subject string) (key []byte, found bool, err error) {
@@ -160,28 +182,6 @@ func (k *Keyring) lookup(ctx context.Context, subject string) (key []byte, found
 		}
 	}
 	return stored, true, nil
-}
-
-// DestroyKey implements [chronicle.Keyring]. The row survives with the key
-// nulled, which is the marker that keeps destruction terminal; a subject that
-// never had a key gets the marker directly. COALESCE keeps the first
-// destruction's timestamp across repeats.
-func (k *Keyring) DestroyKey(ctx context.Context, subject string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if subject == "" {
-		return &chronicle.KeyError{Err: errEmptySubject}
-	}
-	_, err := k.db.ExecContext(ctx,
-		`INSERT INTO `+k.qualified+` AS keys (subject, key, destroyed_at) VALUES ($1, NULL, clock_timestamp())`+
-			` ON CONFLICT (subject) DO UPDATE SET key = NULL,`+
-			` destroyed_at = COALESCE(keys.destroyed_at, clock_timestamp())`,
-		subject)
-	if err != nil {
-		return &chronicle.KeyError{Subject: subject, Err: err}
-	}
-	return nil
 }
 
 // Compile-time assertion.

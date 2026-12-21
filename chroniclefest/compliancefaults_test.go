@@ -42,7 +42,8 @@ func (s *deleteTakesEntity) Delete(ctx context.Context, ids []chronicle.RecordID
 		return 0, err
 	}
 	n := 0
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		if named[r.ID] {
 			n++
 			s.gone[entityRef{r.Kind, r.EntityID}] = true
@@ -57,9 +58,10 @@ func (s *deleteTakesEntity) Query(ctx context.Context, q chronicle.Query) ([]chr
 		return nil, c, err
 	}
 	kept := recs[:0]
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		if !s.gone[entityRef{r.Kind, r.EntityID}] {
-			kept = append(kept, r)
+			kept = append(kept, *r)
 		}
 	}
 	return kept, c, nil
@@ -75,7 +77,8 @@ func (s *skipsCurrentSilently) Delete(ctx context.Context, ids []chronicle.Recor
 		return 0, err
 	}
 	current := make(map[chronicle.RecordID]bool, len(recs))
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		current[r.ID] = true
 	}
 	deletable := make([]chronicle.RecordID, 0, len(ids))
@@ -137,9 +140,10 @@ func (s *releaseDeletesHold) Holds(ctx context.Context) ([]chronicle.Hold, error
 		return nil, err
 	}
 	kept := holds[:0]
-	for _, h := range holds {
+	for i := range holds {
+		h := &holds[i]
 		if !s.released[h.ID] {
-			kept = append(kept, h)
+			kept = append(kept, *h)
 		}
 	}
 	return kept, nil

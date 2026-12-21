@@ -238,9 +238,10 @@ func BenchmarkFieldHistoryLongHistory(b *testing.B) {
 	l := NewLog(NewMemStore(), WithClock(clock))
 	for i := range 500 {
 		clock.Set(t0.Add(time.Duration(i) * time.Hour))
-		if _, err := l.Correct(ctx, employee, "e",
+		_, err := l.Correct(ctx, employee, "e",
 			fmt.Appendf(nil, `{"salary":%d,"title":"engineer"}`, i),
-			t2, t4, benchActor()); err != nil {
+			t2, t4, benchActor())
+		if err != nil {
 			b.Fatal(err)
 		}
 	}

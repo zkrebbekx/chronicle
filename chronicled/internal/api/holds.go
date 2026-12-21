@@ -157,8 +157,9 @@ func (s *Server) handleListHolds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dtos := make([]holdDTO, 0, len(holds))
-	for _, h := range holds {
-		dtos = append(dtos, toHoldDTO(h))
+	for i := range holds {
+		h := &holds[i]
+		dtos = append(dtos, toHoldDTO(*h))
 	}
 	writeJSON(w, http.StatusOK, map[string][]holdDTO{"holds": dtos})
 }

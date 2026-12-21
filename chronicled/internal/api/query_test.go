@@ -22,8 +22,9 @@ func TestCursorPassThrough(t *testing.T) {
 	for i := range 8 {
 		entity := fmt.Sprintf("e-%d", i%3)
 		data := fmt.Sprintf(`{"n":%d}`, i)
-		if _, err := h.log.Put(ctx, "widget", entity, []byte(data),
-			base.AddDate(0, 0, i), time.Time{}, writerActor); err != nil {
+		_, err := h.log.Put(ctx, "widget", entity, []byte(data),
+			base.AddDate(0, 0, i), time.Time{}, writerActor)
+		if err != nil {
 			t.Fatalf("seed put %d: %v", i, err)
 		}
 	}

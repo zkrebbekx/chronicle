@@ -36,16 +36,19 @@ func pgHarness(t *testing.T, chaining bool) *struct {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
-	if err := db.PingContext(ctx); err != nil {
+	err = db.PingContext(ctx)
+	if err != nil {
 		t.Fatalf("ping: %v", err)
 	}
 
 	schema := fmt.Sprintf("chronicled_it_%d", time.Now().UnixNano())
-	if _, err := db.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`); err != nil {
+	_, err = db.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`)
+	if err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
 	t.Cleanup(func() {
-		if _, err := db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`); err != nil {
+		_, err = db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`)
+		if err != nil {
 			t.Errorf("drop schema: %v", err)
 		}
 	})
@@ -54,7 +57,8 @@ func pgHarness(t *testing.T, chaining bool) *struct {
 	if err != nil {
 		t.Fatalf("pgstore.New: %v", err)
 	}
-	if err := store.Migrate(ctx); err != nil {
+	err = store.Migrate(ctx)
+	if err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	keyring, err := pgstore.NewKeyring(db, pgstore.WithSchema(schema))
@@ -194,8 +198,9 @@ func TestPGCursorPassThrough(t *testing.T) {
 
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := range 8 {
-		if _, err := h.log.Put(ctx, "widget", fmt.Sprintf("e-%d", i%3),
-			fmt.Appendf(nil, `{"n":%d}`, i), base.AddDate(0, 0, i), time.Time{}, writerActor); err != nil {
+		_, err := h.log.Put(ctx, "widget", fmt.Sprintf("e-%d", i%3),
+			fmt.Appendf(nil, `{"n":%d}`, i), base.AddDate(0, 0, i), time.Time{}, writerActor)
+		if err != nil {
 			t.Fatalf("seed %d: %v", i, err)
 		}
 	}

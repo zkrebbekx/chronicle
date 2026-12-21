@@ -10,6 +10,14 @@ import (
 	"github.com/zkrebbekx/chronicle/retain"
 )
 
+// Errors that this file's tests inject.
+var (
+	errHoldsUnavailable   = errors.New("holds unavailable")
+	errDeletionRefused    = errors.New("deletion refused")
+	errScanFailed         = errors.New("scan failed")
+	errArchiveStorageFull = errors.New("archive storage full")
+)
+
 var (
 	base  = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	jan   = time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
@@ -87,21 +95,21 @@ func (deleterOnly) Holds() {}
 type failingHolds struct{ *chronicle.MemStore }
 
 func (s failingHolds) Holds(context.Context) ([]chronicle.Hold, error) {
-	return nil, errors.New("holds unavailable")
+	return nil, errHoldsUnavailable
 }
 
 // failingDelete refuses every deletion after reads succeeded.
 type failingDelete struct{ *chronicle.MemStore }
 
 func (s failingDelete) Delete(context.Context, []chronicle.RecordID) (int, error) {
-	return 0, errors.New("deletion refused")
+	return 0, errDeletionRefused
 }
 
 // failingQuery cannot be scanned.
 type failingQuery struct{ *chronicle.MemStore }
 
 func (s failingQuery) Query(context.Context, chronicle.Query) ([]chronicle.Record, chronicle.Cursor, error) {
-	return nil, chronicle.NoCursor, errors.New("scan failed")
+	return nil, chronicle.NoCursor, errScanFailed
 }
 
 func TestSweepValidation(t *testing.T) {
@@ -313,9 +321,10 @@ func TestSweepHolds(t *testing.T) {
 
 	t.Run("given an active hold scoped to the kind", func(t *testing.T) {
 		f, now := seed(t)
-		if _, err := f.store.PlaceHold(ctx, chronicle.Hold{
+		_, err := f.store.PlaceHold(ctx, chronicle.Hold{
 			ID: "matter-1", Kind: employee, Reason: "anticipated litigation", PlacedBy: alice,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
 		}
 
@@ -370,12 +379,13 @@ func TestSweepHolds(t *testing.T) {
 		// The operator asserts the duty attached a year before anyone placed
 		// the hold. FRCP 37(e)'s trigger is anticipation, judged after the
 		// fact; the hold must be placeable that way, and must bite.
-		if _, err := f.store.PlaceHold(ctx, chronicle.Hold{
+		_, err := f.store.PlaceHold(ctx, chronicle.Hold{
 			ID:            "matter-2",
 			Kind:          employee,
 			EffectiveFrom: now.AddDate(-1, 0, 0),
 			PlacedBy:      alice,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
 		}
 
@@ -394,9 +404,10 @@ func TestSweepHolds(t *testing.T) {
 
 	t.Run("given a hold that only takes effect in the future", func(t *testing.T) {
 		f, now := seed(t)
-		if _, err := f.store.PlaceHold(ctx, chronicle.Hold{
+		_, err := f.store.PlaceHold(ctx, chronicle.Hold{
 			ID: "matter-3", Kind: employee, EffectiveFrom: now.Add(time.Hour), PlacedBy: alice,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
 		}
 		t.Run("when the sweep runs before that", func(t *testing.T) {
@@ -414,9 +425,10 @@ func TestSweepHolds(t *testing.T) {
 
 	t.Run("given a hold scoped to one entity", func(t *testing.T) {
 		f, now := seed(t)
-		if _, err := f.store.PlaceHold(ctx, chronicle.Hold{
+		_, err := f.store.PlaceHold(ctx, chronicle.Hold{
 			ID: "matter-4", Kind: employee, EntityID: "e1", PlacedBy: alice,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
 		}
 		t.Run("when the sweep runs", func(t *testing.T) {
@@ -518,7 +530,7 @@ func TestSweepArchiveHook(t *testing.T) {
 		t.Run("when the sweep executes", func(t *testing.T) {
 			_, err := retain.Execute(ctx, f.store, policy, now,
 				retain.WithArchive(func(context.Context, []chronicle.Record) error {
-					return errors.New("archive storage full")
+					return errArchiveStorageFull
 				}))
 			t.Run("then the sweep aborts and nothing was destroyed", func(t *testing.T) {
 				if err == nil {

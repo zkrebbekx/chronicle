@@ -102,10 +102,12 @@ func run() error {
 	//    different beliefs, both correctly retrievable.
 	// -----------------------------------------------------------------
 	section("4. What did we believe, and when?")
-	if err := believed(ctx, lg, march, hired.TxAt, "in January"); err != nil {
+	err = believed(ctx, lg, march, hired.TxAt, "in January")
+	if err != nil {
 		return err
 	}
-	if err := believed(ctx, lg, march, corrected.TxAt, "in September"); err != nil {
+	err = believed(ctx, lg, march, corrected.TxAt, "in September")
+	if err != nil {
 		return err
 	}
 
@@ -132,7 +134,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	for _, r := range history {
+	for i := range history {
+		r := &history[i]
 		status := "current"
 		if !r.IsCurrent() {
 			status = "superseded " + ts(r.TxTo)
@@ -147,22 +150,23 @@ func run() error {
 	section("7. Paginated query, corrections only")
 	for i := range 6 {
 		id := fmt.Sprintf("bob-%d", i)
-		if _, err := lg.Correct(ctx, "employee", id, []byte(`{"salary":40000}`), jan, time.Time{}, audit); err != nil {
+		_, err = lg.Correct(ctx, "employee", id, []byte(`{"salary":40000}`), jan, time.Time{}, audit)
+		if err != nil {
 			return err
 		}
 	}
 	var cursor chronicle.Cursor
 	page := 0
 	for {
-		recs, next, err := lg.Query(ctx, chronicle.Query{
+		recs, next, queryErr := lg.Query(ctx, chronicle.Query{
 			Kind:      "employee",
 			Intent:    chronicle.IntentCorrection,
 			HasIntent: true,
 			Limit:     3,
 			After:     cursor,
 		})
-		if err != nil {
-			return err
+		if queryErr != nil {
+			return queryErr
 		}
 		page++
 		fmt.Printf("   page %d: %d record(s)\n", page, len(recs))
@@ -210,7 +214,8 @@ func printTimeline(ctx context.Context, lg *chronicle.Log, as chronicle.As) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		fmt.Printf("   %-46s %s\n", r.Valid(), r.Data)
 	}
 }

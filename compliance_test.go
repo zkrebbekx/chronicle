@@ -37,9 +37,10 @@ func byIDStore(t *testing.T, s Store, id RecordID) Record {
 	if err != nil {
 		t.Fatalf("Query failed: %v", err)
 	}
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		if r.ID == id {
-			return r
+			return *r
 		}
 	}
 	t.Fatalf("no record %s", id)
@@ -116,12 +117,13 @@ func TestMemStoreDelete(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Apply failed: %v", err)
 		}
-		if _, err := s.Apply(ctx, ApplyRequest{TxAt: tx1.Add(time.Second), Plan: StaticWrite(Write{
+		_, err = s.Apply(ctx, ApplyRequest{TxAt: tx1.Add(time.Second), Plan: StaticWrite(Write{
 			Supersede: []RecordID{"r-chained"},
 			Insert: []Record{{
 				ID: "r-cur", Kind: "employee", EntityID: "e1", Data: []byte("v2"), ValidFrom: t1, Actor: alice,
 			}},
-		})}); err != nil {
+		})})
+		if err != nil {
 			t.Fatalf("Apply failed: %v", err)
 		}
 		stored := byIDStore(t, s, "r-chained")

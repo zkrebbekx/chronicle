@@ -10,6 +10,11 @@ import (
 	"time"
 )
 
+// Errors that this file's tests inject.
+var (
+	errBoom = errors.New("boom")
+)
+
 // ---------------------------------------------------------------------------
 // field-history helpers
 // ---------------------------------------------------------------------------
@@ -697,7 +702,7 @@ func (s errStore) Query(context.Context, Query) ([]Record, Cursor, error) {
 
 func TestFieldHistoryStoreError(t *testing.T) {
 	t.Run("given a store whose Query fails", func(t *testing.T) {
-		boom := errors.New("boom")
+		boom := errBoom
 		l := NewLog(errStore{Store: NewMemStore(), err: boom})
 		t.Run("when a field history is asked for", func(t *testing.T) {
 			_, err := l.FieldHistory(t.Context(), employee, "e", "/salary", As{ValidAt: midMarch})

@@ -90,7 +90,8 @@ func coveredProbes(t *testing.T, l *Log, entityID string) map[time.Time]bool {
 	}
 	out := map[time.Time]bool{}
 	for _, p := range probes {
-		for _, rec := range recs {
+		for i := range recs {
+			rec := &recs[i]
 			if rec.Valid().Contains(p) {
 				out[p] = true
 				break

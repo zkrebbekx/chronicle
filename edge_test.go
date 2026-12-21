@@ -8,6 +8,14 @@ import (
 	"time"
 )
 
+// Errors that this file's tests inject.
+var (
+	errDatabaseIsNotThere     = errors.New("the database is not there")
+	errPlanCouldNotBeComputed = errors.New("the plan could not be computed")
+	errDiskIsFull             = errors.New("the disk is full")
+	errConnectionDropped      = errors.New("the connection dropped")
+)
+
 // The paths exercised here are reachable through the public API but not through
 // the ordinary happy path: option guards, timezone normalisation, and what the
 // log does when the store underneath it misbehaves. They are the branches a
@@ -202,7 +210,7 @@ func TestDiffWithACodecThatDecodesToNothing(t *testing.T) {
 
 func TestLogSurfacesStoreFailures(t *testing.T) {
 	ctx := t.Context()
-	boom := errors.New("the database is not there")
+	boom := errDatabaseIsNotThere
 
 	t.Run("given a store that cannot answer a query", func(t *testing.T) {
 		l := NewLog(&stubStore{MemStore: NewMemStore(), queryErr: boom})
@@ -281,7 +289,7 @@ func TestMemStoreRejectsARequestWithNoPlan(t *testing.T) {
 func TestMemStoreSurfacesPlannerFailures(t *testing.T) {
 	t.Run("given a planner that fails", func(t *testing.T) {
 		s := NewMemStore()
-		boom := errors.New("the plan could not be computed")
+		boom := errPlanCouldNotBeComputed
 
 		t.Run("when the write is applied", func(t *testing.T) {
 			_, err := s.Apply(t.Context(), ApplyRequest{
@@ -325,7 +333,7 @@ func TestQueryMatchesOnEntityID(t *testing.T) {
 
 func TestWriteRetryPolicy(t *testing.T) {
 	t.Run("given a store whose Apply fails for a reason that is not a conflict", func(t *testing.T) {
-		boom := errors.New("the disk is full")
+		boom := errDiskIsFull
 		l := NewLog(&stubStore{MemStore: NewMemStore(), applyErr: boom})
 
 		t.Run("when a write is attempted", func(t *testing.T) {
@@ -410,7 +418,7 @@ func TestTransactionRatchetSurvivesAStoreThatReportsNothing(t *testing.T) {
 
 func TestDiffSurfacesAFailureOnItsSecondOperand(t *testing.T) {
 	t.Run("given a store that answers one lookup and then fails", func(t *testing.T) {
-		boom := errors.New("the connection dropped")
+		boom := errConnectionDropped
 		store := &stubStore{MemStore: NewMemStore(), getErr: boom, getFailAfter: 1}
 		clock := NewFixedClock(t0)
 		l := NewLog(store, WithClock(clock))

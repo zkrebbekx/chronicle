@@ -219,8 +219,9 @@ func TestConcurrentWriters(t *testing.T) {
 				for i := range each {
 					entity := fmt.Sprintf("e%d", (w*each+i)%entities)
 					from := march.AddDate(0, i%4, 0)
-					if _, err := l.Put(ctx, "employee", entity,
-						fmt.Appendf(nil, `{"w":%d,"i":%d}`, w, i), from, from.AddDate(0, 2, 0), alice); err != nil {
+					_, err := l.Put(ctx, "employee", entity,
+						fmt.Appendf(nil, `{"w":%d,"i":%d}`, w, i), from, from.AddDate(0, 2, 0), alice)
+					if err != nil {
 						errCh <- err
 						return
 					}
@@ -368,7 +369,8 @@ func assertTxOrdered(ctx context.Context, t *testing.T, store *pgstore.Store, en
 	if err != nil {
 		t.Fatalf("Query failed: %v", err)
 	}
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		if r.TxFrom.IsZero() {
 			t.Fatalf("record %s has no transaction start", r.ID)
 		}

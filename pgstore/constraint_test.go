@@ -268,10 +268,11 @@ func splitInsertFirst(ctx context.Context, db *sql.DB, table, oldID, newID strin
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+table+
+	_, err = tx.ExecContext(ctx, `INSERT INTO `+table+
 		` (id, kind, entity_id, valid_from, valid_to, tx_from, actor_id, intent)`+
 		` VALUES ($1, 'employee', 'e1', $2, $3, clock_timestamp(), 'writer', 0)`,
-		newID, from, to); err != nil {
+		newID, from, to)
+	if err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET tx_to = clock_timestamp() WHERE id = $1`, oldID); err != nil {

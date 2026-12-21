@@ -89,13 +89,14 @@ func TestComplianceEndToEnd(t *testing.T) {
 		})
 
 		t.Run("when a hold is placed and a sweep runs", func(t *testing.T) {
-			if _, err := store.PlaceHold(ctx, chronicle.Hold{
+			_, err := store.PlaceHold(ctx, chronicle.Hold{
 				ID:            "matter-7",
 				Kind:          "employee",
 				EffectiveFrom: march, // backdated: the duty attached before anyone placed the hold
 				Reason:        "anticipated litigation",
 				PlacedBy:      alice,
-			}); err != nil {
+			})
+			if err != nil {
 				t.Fatalf("PlaceHold failed: %v", err)
 			}
 			policies := []retain.Policy{{Kind: "employee", KeepFor: time.Nanosecond}}
@@ -426,9 +427,10 @@ func TestComplianceSadPaths(t *testing.T) {
 			t.Fatalf("Key failed: %v", err)
 		}
 		// Truncate the stored key behind the keyring's back.
-		if _, err := db.ExecContext(ctx,
+		_, err := db.ExecContext(ctx,
 			`UPDATE `+k.Table()+` SET key = '\x0102030405'::bytea WHERE subject = $1`,
-			"victim"); err != nil {
+			"victim")
+		if err != nil {
 			t.Fatalf("corrupting UPDATE failed: %v", err)
 		}
 		t.Run("when the key is read", func(t *testing.T) {
@@ -447,7 +449,8 @@ func TestComplianceSadPaths(t *testing.T) {
 				if err != nil {
 					t.Fatalf("New: %v", err)
 				}
-				if err := store.Migrate(ctx); err == nil {
+				err = store.Migrate(ctx)
+				if err == nil {
 					t.Fatal("Migrate into a nonexistent schema = nil error")
 				}
 				k, err := pgstore.NewKeyring(db, pgstore.WithSchema("chronicle_never_created"))

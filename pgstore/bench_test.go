@@ -29,7 +29,8 @@ func benchStore(b *testing.B) *pgstore.Store {
 
 	schema := fmt.Sprintf("chronicle_bench_%d_%d", os.Getpid(), schemaSeq.Add(1))
 	ctx := b.Context()
-	if _, err := db.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`); err != nil {
+	_, err = db.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`)
+	if err != nil {
 		b.Fatalf("creating schema: %v", err)
 	}
 	b.Cleanup(func() { _, _ = db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`) })
@@ -69,8 +70,9 @@ func BenchmarkApplyHeavyOverlap(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		// A wide interval crossing many existing segments.
 		from := base.AddDate(0, i%24, 0)
-		if _, err := l.Put(ctx, "employee", "hot",
-			fmt.Appendf(nil, `{"n":%d}`, i), from, from.AddDate(0, 8, 0), benchActor); err != nil {
+		_, err := l.Put(ctx, "employee", "hot",
+			fmt.Appendf(nil, `{"n":%d}`, i), from, from.AddDate(0, 8, 0), benchActor)
+		if err != nil {
 			b.Fatalf("Put: %v", err)
 		}
 	}
@@ -87,8 +89,9 @@ func BenchmarkApplyDisjoint(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := l.Put(ctx, "employee", fmt.Sprintf("e%d", i),
-			[]byte(`{"v":1}`), base, base.AddDate(1, 0, 0), benchActor); err != nil {
+		_, err := l.Put(ctx, "employee", fmt.Sprintf("e%d", i),
+			[]byte(`{"v":1}`), base, base.AddDate(1, 0, 0), benchActor)
+		if err != nil {
 			b.Fatalf("Put: %v", err)
 		}
 	}
@@ -182,9 +185,10 @@ func BenchmarkQueryLastPage(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, _, err := store.Query(ctx, chronicle.Query{
+		_, _, err := store.Query(ctx, chronicle.Query{
 			Kind: "employee", EntityID: "tail", Limit: 100, After: cursor,
-		}); err != nil {
+		})
+		if err != nil {
 			b.Fatalf("Query: %v", err)
 		}
 	}
@@ -213,9 +217,10 @@ func seedDeepHistory(ctx context.Context, b *testing.B, store *pgstore.Store, en
 		}
 		recs = append(recs, rec)
 	}
-	if _, err := store.Apply(ctx, chronicle.ApplyRequest{
+	_, err := store.Apply(ctx, chronicle.ApplyRequest{
 		Plan: chronicle.StaticWrite(chronicle.Write{Insert: recs}),
-	}); err != nil {
+	})
+	if err != nil {
 		b.Fatalf("seeding %s: %v", entity, err)
 	}
 }

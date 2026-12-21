@@ -110,8 +110,9 @@ func TestShredding(t *testing.T) {
 	t.Run("given a subject whose interval is later split", func(t *testing.T) {
 		l, _, _, clock := newShredLog(t)
 		clock.Advance(time.Second)
-		if _, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1, t5, alice,
-			WithSubject("subj-alice")); err != nil {
+		_, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1, t5, alice,
+			WithSubject("subj-alice"))
+		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 		clock.Advance(time.Second)
@@ -135,8 +136,9 @@ func TestShredding(t *testing.T) {
 	t.Run("given the subject's key is destroyed", func(t *testing.T) {
 		l, _, keyring, clock := newShredLog(t)
 		clock.Advance(time.Second)
-		if _, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1, time.Time{}, alice,
-			WithSubject("subj-alice")); err != nil {
+		_, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1, time.Time{}, alice,
+			WithSubject("subj-alice"))
+		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 		if err := keyring.DestroyKey(ctx, "subj-alice"); err != nil {
@@ -279,8 +281,9 @@ func TestShredding(t *testing.T) {
 		t.Run("when it reads a record another log encrypted", func(t *testing.T) {
 			shredded, _, _, sclock := newShredLog(t)
 			sclock.Advance(time.Second)
-			if _, err := shredded.Put(ctx, employee, "e9", []byte(plaintext), t1, time.Time{}, alice,
-				WithSubject("s")); err != nil {
+			_, err := shredded.Put(ctx, employee, "e9", []byte(plaintext), t1, time.Time{}, alice,
+				WithSubject("s"))
+			if err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
 			_ = store
@@ -314,8 +317,9 @@ func TestShredding(t *testing.T) {
 		store := NewMemStore()
 		l := NewLog(store, WithClock(clock), WithKeyring(keyring), WithChaining())
 		clock.Advance(time.Second)
-		if _, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1, t2, alice,
-			WithSubject("subj-alice")); err != nil {
+		_, err := l.Put(ctx, employee, "e1", []byte(plaintext), t1, t2, alice,
+			WithSubject("subj-alice"))
+		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 		clock.Advance(time.Second)

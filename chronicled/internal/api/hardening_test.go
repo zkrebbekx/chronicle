@@ -89,8 +89,9 @@ func TestNULInPathAndQueryIs400(t *testing.T) {
 // its own meaning for them.
 func TestLimitContract(t *testing.T) {
 	h := newHarness(t, false)
-	if resp, body := h.request(http.MethodPost, "/v1/employee/e1/records", writerToken,
-		putBody(`{"v":1}`, "2026-01-01T00:00:00Z")); resp.StatusCode != http.StatusCreated {
+	resp, body := h.request(http.MethodPost, "/v1/employee/e1/records", writerToken,
+		putBody(`{"v":1}`, "2026-01-01T00:00:00Z"))
+	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("seed write: %d %s", resp.StatusCode, body)
 	}
 

@@ -214,6 +214,14 @@ linters:
 
   exclusions:
     rules:
+      # pgstore joins the table and schema names into its SQL, because SQL
+      # has no parameter form for an identifier. New and NewKeyring accept a
+      # name only if it is a plain identifier (letters, digits, underscores),
+      # and every value goes in as a bound parameter.
+      - path: ^pgstore/
+        linters:
+          - gosec
+        text: "^G202:"
       # Public API from v0.1. CursorKey.After's direction is data the
       # caller's query carries, and SystemClock is the default Clock value,
       # like time.UTC. Changing either would break every caller.

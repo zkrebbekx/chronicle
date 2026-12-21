@@ -88,7 +88,8 @@ func ExampleLog_Put_overlap() {
 	must(log.Put(ctx, "employee", "alice", []byte(`{"grade":"L4"}`), april, june, hr))
 
 	timeline := must(log.Timeline(ctx, "employee", "alice", chronicle.Now()))
-	for _, r := range timeline {
+	for i := range timeline {
+		r := &timeline[i]
 		fmt.Printf("%s %s\n", r.Valid(), r.Data)
 	}
 

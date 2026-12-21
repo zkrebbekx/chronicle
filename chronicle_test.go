@@ -57,7 +57,8 @@ func currentSegments(t *testing.T, l *Log, id string) []string {
 	}
 	sort.Slice(recs, func(i, j int) bool { return compareStarts(recs[i].ValidFrom, recs[j].ValidFrom) < 0 })
 	out := make([]string, len(recs))
-	for i, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		out[i] = fmt.Sprintf("%s=%s", r.Valid(), r.Data)
 	}
 	return out
@@ -88,7 +89,8 @@ func assertInvariants(t *testing.T, store *MemStore) {
 
 	byEntity := map[entityKey][]Record{}
 	seenID := map[RecordID]bool{}
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		if seenID[r.ID] {
 			t.Fatalf("duplicate record ID %s", r.ID)
 		}
@@ -115,7 +117,7 @@ func assertInvariants(t *testing.T, store *MemStore) {
 			t.Fatalf("record %s has no actor", r.ID)
 		}
 		key := entityKey{kind: r.Kind, entityID: r.EntityID}
-		byEntity[key] = append(byEntity[key], r)
+		byEntity[key] = append(byEntity[key], *r)
 	}
 
 	// The headline invariant: at any transaction instant, an entity's current
@@ -124,9 +126,10 @@ func assertInvariants(t *testing.T, store *MemStore) {
 	// instant's set became.
 	for key, ers := range byEntity {
 		var current []Record
-		for _, r := range ers {
+		for i := range ers {
+			r := &ers[i]
 			if r.IsCurrent() {
-				current = append(current, r)
+				current = append(current, *r)
 			}
 		}
 		for i := 0; i < len(current); i++ {
@@ -144,15 +147,17 @@ func assertInvariants(t *testing.T, store *MemStore) {
 	// The same check, applied at every distinct transaction instant that has
 	// ever existed: the tiling must have been non-overlapping then too.
 	instants := map[time.Time]bool{}
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		instants[r.TxFrom] = true
 	}
 	for at := range instants {
 		perEntity := map[entityKey][]Record{}
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			if r.Tx().Contains(at) {
 				k := entityKey{kind: r.Kind, entityID: r.EntityID}
-				perEntity[k] = append(perEntity[k], r)
+				perEntity[k] = append(perEntity[k], *r)
 			}
 		}
 		for key, ers := range perEntity {

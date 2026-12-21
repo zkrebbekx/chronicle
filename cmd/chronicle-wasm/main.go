@@ -207,8 +207,9 @@ func recJSON(r chronicle.Record) recordJSON {
 
 func recsJSON(rs []chronicle.Record) []recordJSON {
 	out := make([]recordJSON, len(rs))
-	for i, r := range rs {
-		out[i] = recJSON(r)
+	for i := range rs {
+		r := &rs[i]
+		out[i] = recJSON(*r)
 	}
 	return out
 }
@@ -405,7 +406,8 @@ func handleFieldHistory(in []byte) (any, error) {
 		return nil, err
 	}
 	out := make([]map[string]any, len(revs))
-	for i, r := range revs {
+	for i := range revs {
+		r := &revs[i]
 		out[i] = map[string]any{
 			"path":      r.Path,
 			"from":      fvJSON(r.From),

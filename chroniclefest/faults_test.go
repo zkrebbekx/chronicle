@@ -123,7 +123,8 @@ func (s *noConflictDetection) Apply(ctx context.Context, req chronicle.ApplyRequ
 	// inside it and must not touch the store.
 	closed := map[chronicle.RecordID]bool{}
 	if recs, _, err := s.inner().Query(ctx, chronicle.Query{}); err == nil {
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			if !r.IsCurrent() {
 				closed[r.ID] = true
 			}
@@ -200,9 +201,10 @@ func (s *uniTemporal) Get(ctx context.Context, q chronicle.GetQuery) (*chronicle
 		}
 	}
 	newest := recs[0]
-	for _, r := range recs[1:] {
-		if chronicle.CompareRecords(r, newest) > 0 {
-			newest = r
+	for i := range recs[1:] {
+		r := &recs[1:][i]
+		if chronicle.CompareRecords(*r, newest) > 0 {
+			newest = *r
 		}
 	}
 	return &newest, nil
@@ -471,8 +473,9 @@ func (s *duplicatesRows) Query(ctx context.Context, q chronicle.Query) ([]chroni
 		return recs, cursor, err
 	}
 	out := make([]chronicle.Record, 0, 2*len(recs))
-	for _, r := range recs {
-		out = append(out, r, r)
+	for i := range recs {
+		r := &recs[i]
+		out = append(out, *r, *r)
 	}
 	return out, cursor, nil
 }
@@ -486,7 +489,8 @@ type strictSupersede struct{ base }
 func (s *strictSupersede) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Time, error) {
 	live := map[chronicle.RecordID]bool{}
 	if recs, _, err := s.inner().Query(ctx, chronicle.Query{CurrentOnly: true}); err == nil {
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			live[r.ID] = true
 		}
 	}
@@ -515,7 +519,8 @@ type rejectsDuplicateIDs struct{ base }
 func (s *rejectsDuplicateIDs) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Time, error) {
 	seen := map[chronicle.RecordID]bool{}
 	if recs, _, err := s.inner().Query(ctx, chronicle.Query{}); err == nil {
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			seen[r.ID] = true
 		}
 	}
@@ -525,7 +530,8 @@ func (s *rejectsDuplicateIDs) Apply(ctx context.Context, req chronicle.ApplyRequ
 		if err != nil {
 			return w, err
 		}
-		for _, r := range w.Insert {
+		for i := range w.Insert {
+			r := &w.Insert[i]
 			if seen[r.ID] {
 				return w, fmt.Errorf("chroniclefest: duplicate key %s", r.ID)
 			}
@@ -662,7 +668,8 @@ func (s *honoursIncomingTxFrom) Apply(ctx context.Context, req chronicle.ApplyRe
 		if s.claims == nil {
 			s.claims = map[chronicle.RecordID]time.Time{}
 		}
-		for _, r := range w.Insert {
+		for i := range w.Insert {
+			r := &w.Insert[i]
 			if !r.TxFrom.IsZero() {
 				s.claims[r.ID] = r.TxFrom
 			}

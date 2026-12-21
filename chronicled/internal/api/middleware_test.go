@@ -11,6 +11,11 @@ import (
 	"github.com/zkrebbekx/chronicle"
 )
 
+// Errors that this file's tests inject.
+var (
+	errConnectionRefused = errors.New("connection refused")
+)
+
 // TestRoutingErrorsAreJSON: the error contract holds even for requests the
 // mux itself rejects — unknown paths and wrong methods.
 func TestRoutingErrorsAreJSON(t *testing.T) {
@@ -52,7 +57,7 @@ func TestReadyzFailure(t *testing.T) {
 		Auth:    testAuth(t),
 		Logger:  discardLogger(),
 		Ready: func(context.Context) error {
-			return errors.New("connection refused")
+			return errConnectionRefused
 		},
 	})
 	srv := httptest.NewServer(handler)

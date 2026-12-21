@@ -341,9 +341,10 @@ func runStore(t T, newStore Factory) {
 				}
 			})
 			t.Run("then the second before the upper bound is covered", func(t T) {
-				if _, err := s.Get(ctx, chronicle.GetQuery{
+				_, err := s.Get(ctx, chronicle.GetQuery{
 					Kind: employee, EntityID: "e1", ValidAt: to.Add(-time.Second), TxAt: tx,
-				}); err != nil {
+				})
+				if err != nil {
 					t.Fatalf("Get one second before ValidTo = %v; want the record", err)
 				}
 			})
@@ -396,9 +397,10 @@ func runStore(t T, newStore Factory) {
 			})
 			t.Run("then it covers every instant on the valid axis", func(t T) {
 				for _, at := range []time.Time{jan.AddDate(-100, 0, 0), mar, jun.AddDate(100, 0, 0)} {
-					if _, err := s.Get(t.Context(), chronicle.GetQuery{
+					_, err := s.Get(t.Context(), chronicle.GetQuery{
 						Kind: employee, EntityID: "e1", ValidAt: at, TxAt: tx,
-					}); err != nil {
+					})
+					if err != nil {
 						t.Fatalf("Get at %s = %v; an unbounded record covers all of valid time", at, err)
 					}
 				}
@@ -477,9 +479,10 @@ func runStore(t T, newStore Factory) {
 
 		t.Run("when it is repeated", func(t T) {
 			t.Run("then it is idempotent", func(t T) {
-				if _, err := s.Apply(t.Context(), chronicle.ApplyRequest{TxAt: closed.Add(time.Hour), Plan: chronicle.StaticWrite(chronicle.Write{
+				_, err := s.Apply(t.Context(), chronicle.ApplyRequest{TxAt: closed.Add(time.Hour), Plan: chronicle.StaticWrite(chronicle.Write{
 					Supersede: []chronicle.RecordID{"r1"},
-				})}); err != nil {
+				})})
+				if err != nil {
 					t.Fatalf("repeated supersession = %v; want nil", err)
 				}
 				if got := byID(t, s, "r1").TxTo; !got.Equal(closed) {
@@ -491,9 +494,10 @@ func runStore(t T, newStore Factory) {
 
 		t.Run("when it names a record that does not exist", func(t T) {
 			t.Run("then it is not an error", func(t T) {
-				if _, err := s.Apply(t.Context(), chronicle.ApplyRequest{TxAt: closed.Add(time.Hour), Plan: chronicle.StaticWrite(chronicle.Write{
+				_, err := s.Apply(t.Context(), chronicle.ApplyRequest{TxAt: closed.Add(time.Hour), Plan: chronicle.StaticWrite(chronicle.Write{
 					Supersede: []chronicle.RecordID{"no-such-record"},
-				})}); err != nil {
+				})})
+				if err != nil {
 					t.Fatalf("supersession of an unknown ID = %v; want nil", err)
 				}
 			})
@@ -631,7 +635,8 @@ func runQueryFilters(t T, newStore Factory) {
 			{"by actor matching nothing", chronicle.Query{ActorID: "nobody"}, nil},
 		}
 
-		for _, tc := range cases {
+		for i := range cases {
+			tc := &cases[i]
 			t.Run("when filtered "+tc.name, func(t T) {
 				t.Run("then exactly the expected records come back", func(t T) {
 					got := queryAll(t, f.store, tc.q)
@@ -765,7 +770,9 @@ func runPagination(t T, newStore Factory) {
 		t.Run("when the unbounded valid starts are located within the order", func(t T) {
 			t.Run("then they sort before every bounded start at the same instant", func(t T) {
 				var bounded chronicle.RecordID
-				for _, r := range queryAll(t, s, chronicle.Query{Kind: employee}) {
+				recs := queryAll(t, s, chronicle.Query{Kind: employee})
+				for i := range recs {
+					r := &recs[i]
 					if !r.ValidFrom.IsZero() {
 						bounded = r.ID
 						continue
@@ -930,7 +937,8 @@ func runLog(t T, newStore Factory) {
 				if len(recs) == 0 {
 					t.Fatal("splitting an interval produced no remainder records")
 				}
-				for _, r := range recs {
+				for i := range recs {
+					r := &recs[i]
 					if r.Actor.ID != alice.ID {
 						t.Fatalf("remainder %s is attributed to %s; want the superseded record's "+
 							"author %s — a log must not claim someone asserted data they never sent",
@@ -1084,7 +1092,8 @@ func runLog(t T, newStore Factory) {
 				if err != nil {
 					t.Fatalf("History failed: %v", err)
 				}
-				for _, r := range recs {
+				for i := range recs {
+					r := &recs[i]
 					if !r.IsCurrent() && !r.TxTo.After(r.TxFrom) {
 						t.Fatalf("record %s has an empty transaction interval [%s, %s) and so is "+
 							"invisible to every as-of query", r.ID, r.TxFrom, r.TxTo)
@@ -1263,9 +1272,11 @@ func mustGet(t T, s chronicle.Store, q chronicle.GetQuery) *chronicle.Record {
 // has no lookup by ID.
 func byID(t T, s chronicle.Store, id chronicle.RecordID) chronicle.Record {
 	t.Helper()
-	for _, r := range queryAll(t, s, chronicle.Query{}) {
+	recs := queryAll(t, s, chronicle.Query{})
+	for i := range recs {
+		r := &recs[i]
 		if r.ID == id {
-			return r
+			return *r
 		}
 	}
 	t.Fatalf("no record with ID %s", id)
@@ -1302,12 +1313,13 @@ func drainPages(t T, s chronicle.Store, q chronicle.Query, limit int) []chronicl
 		if len(recs) > limit {
 			t.Fatalf("page %d returned %d records; limit was %d", page, len(recs), limit)
 		}
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			if _, dup := seen[r.ID]; dup {
 				t.Fatalf("record %s appeared on two pages", r.ID)
 			}
 			seen[r.ID] = struct{}{}
-			out = append(out, r)
+			out = append(out, *r)
 		}
 		if cursor.IsZero() {
 			return out
@@ -1321,7 +1333,8 @@ func drainPages(t T, s chronicle.Store, q chronicle.Query, limit int) []chronicl
 
 func ids(recs []chronicle.Record) []chronicle.RecordID {
 	out := make([]chronicle.RecordID, len(recs))
-	for i, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		out[i] = r.ID
 	}
 	return out
@@ -1384,9 +1397,11 @@ func compare(a, b chronicle.Record) int {
 func assertNoOverlap(t T, s chronicle.Store) {
 	t.Helper()
 	byEntity := make(map[chronicle.EntityRef][]chronicle.Record)
-	for _, r := range queryAll(t, s, chronicle.Query{CurrentOnly: true}) {
+	recs := queryAll(t, s, chronicle.Query{CurrentOnly: true})
+	for i := range recs {
+		r := &recs[i]
 		ref := chronicle.EntityRef{Kind: r.Kind, EntityID: r.EntityID}
-		byEntity[ref] = append(byEntity[ref], r)
+		byEntity[ref] = append(byEntity[ref], *r)
 	}
 	for ref, recs := range byEntity {
 		for i := range recs {
@@ -1445,7 +1460,8 @@ func segments(t T, l *chronicle.Log, kind, entityID string, txAt time.Time) []st
 		t.Fatalf("Timeline failed: %v", err)
 	}
 	out := make([]string, 0, len(recs))
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		out = append(out, r.Valid().String()+"="+string(r.Data))
 	}
 	return out

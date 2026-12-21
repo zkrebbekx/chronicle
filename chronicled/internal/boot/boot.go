@@ -51,7 +51,8 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger, onListen f
 	defer func() { _ = db.Close() }()
 	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := db.PingContext(pingCtx); err != nil {
+	err = db.PingContext(pingCtx)
+	if err != nil {
 		return fmt.Errorf("database unreachable — is Postgres up and %s correct? %w", config.EnvDSN, err)
 	}
 
@@ -72,10 +73,12 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger, onListen f
 	// safe under concurrent boots, so the flag is about change control, not
 	// safety.
 	if cfg.Migrate {
-		if err := store.Migrate(ctx); err != nil {
+		err = store.Migrate(ctx)
+		if err != nil {
 			return fmt.Errorf("migrate records schema: %w", err)
 		}
-		if err := keyring.Migrate(ctx); err != nil {
+		err = keyring.Migrate(ctx)
+		if err != nil {
 			return fmt.Errorf("migrate keys schema: %w", err)
 		}
 		logger.Info("schema migrated")

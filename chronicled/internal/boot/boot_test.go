@@ -37,11 +37,13 @@ func TestRunEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = admin.Close() }()
-	if _, err := admin.Exec(`CREATE SCHEMA "` + schema + `"`); err != nil {
+	_, err = admin.Exec(`CREATE SCHEMA "` + schema + `"`)
+	if err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
 	defer func() {
-		if _, err := admin.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`); err != nil {
+		_, err = admin.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`)
+		if err != nil {
 			t.Errorf("drop schema: %v", err)
 		}
 	}()

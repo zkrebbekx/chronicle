@@ -21,11 +21,12 @@ func seedRecords(t *testing.T, store *MemStore, recs []Record) {
 	// which some fixtures rely on for their IDs.
 	var order []time.Time
 	groups := make(map[time.Time][]Record)
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		if _, seen := groups[r.TxFrom]; !seen {
 			order = append(order, r.TxFrom)
 		}
-		groups[r.TxFrom] = append(groups[r.TxFrom], r)
+		groups[r.TxFrom] = append(groups[r.TxFrom], *r)
 	}
 	for _, tx := range order {
 		if _, err := store.Apply(t.Context(), ApplyRequest{TxAt: tx, Plan: StaticWrite(Write{Insert: groups[tx]})}); err != nil {
@@ -56,12 +57,13 @@ func drainPages(t *testing.T, l *Log, q Query) []Record {
 		if q.Limit > 0 && len(recs) > q.Limit {
 			t.Fatalf("page %d returned %d records; limit was %d", page, len(recs), q.Limit)
 		}
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			if seen[r.ID] {
 				t.Fatalf("record %s returned on more than one page", r.ID)
 			}
 			seen[r.ID] = true
-			all = append(all, r)
+			all = append(all, *r)
 		}
 		if next.IsZero() {
 			if len(recs) == 0 && page == 0 {

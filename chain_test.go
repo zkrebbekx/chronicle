@@ -9,6 +9,11 @@ import (
 	"time"
 )
 
+// Errors that this file's tests inject.
+var (
+	errTombstonesUnreadable = errors.New("tombstones unreadable")
+)
+
 // tamperQuery wraps MemStore and edits records on the way out of Query, which
 // is what a retrospective edit to the underlying storage looks like to
 // Verify. Everything else — Get, Apply, Delete, Tombstones — is the real
@@ -40,7 +45,7 @@ func (s *hideTombstones) Tombstones(context.Context, string, string) ([]Tombston
 type failTombstones struct{ *MemStore }
 
 func (s *failTombstones) Tombstones(context.Context, string, string) ([]Tombstone, error) {
-	return nil, errors.New("tombstones unreadable")
+	return nil, errTombstonesUnreadable
 }
 
 // newChainedLog is newTestLog with chaining on.
