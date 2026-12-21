@@ -394,7 +394,8 @@ The suite reports through `chroniclefest.T`, a narrow testing interface.
 than a `func(*testing.T)` — so `chroniclefest.Wrap` adapts one, and
 `chroniclefest.Run` does the wrapping for you; the interface exists so the
 suite can also be driven by a harness that records failures instead of
-aborting. That is how the suite itself is tested: `chroniclefest`'s own tests
+aborting. Such a harness also supplies `Context`, which the suite passes to
+every store call, as `testing.T.Context` does. That is how the suite itself is tested: `chroniclefest`'s own tests
 run it against forty-six implementations each broken in exactly one nameable
 way — thirty-six stores (non-atomic apply, ignored supersession, a
 caller-chosen transaction time, uni-temporal `Get`, a keyset cursor that drops

@@ -22,8 +22,12 @@ type ClockFunc func() time.Time
 // Now implements [Clock].
 func (f ClockFunc) Now() time.Time { return f() }
 
-// SystemClock is the default clock: [time.Now] in UTC.
-var SystemClock Clock = ClockFunc(func() time.Time { return time.Now().UTC() })
+// SystemClock is the default clock: [time.Now] in UTC. It is the one place
+// the library reads the wall clock; everything else asks a [Clock].
+var SystemClock Clock = ClockFunc(func() time.Time {
+	// ast-grep-ignore: no-time-now-in-library
+	return time.Now().UTC()
+})
 
 // FixedClock is a [Clock] that returns a fixed instant until advanced. It is
 // intended for tests and is not safe for concurrent modification while a log

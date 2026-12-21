@@ -206,7 +206,7 @@ func (s *sweeper) sweep(ctx context.Context, policies []Policy, now time.Time, e
 		return Report{}, err
 	}
 	if now.IsZero() {
-		now = time.Now()
+		now = chronicle.SystemClock.Now()
 	}
 	now = now.UTC()
 

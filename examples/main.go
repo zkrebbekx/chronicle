@@ -106,20 +106,6 @@ func run() error {
 		return err
 	}
 
-	// -----------------------------------------------------------------
-	// 4. The bitemporal question. Same stretch of world-time, two
-	//    different beliefs, both correctly retrievable.
-	// -----------------------------------------------------------------
-	section("4. What did we believe, and when?")
-	err = believed(ctx, lg, march(), hired.TxAt, "in January")
-	if err != nil {
-		return err
-	}
-	err = believed(ctx, lg, march(), corrected.TxAt, "in September")
-	if err != nil {
-		return err
-	}
-
 	err = changes(ctx, lg, hired.TxAt, corrected.TxAt)
 	if err != nil {
 		return err
@@ -139,8 +125,23 @@ func run() error {
 	return nil
 }
 
-// changes prints what the correction changed in March, field by field.
+// changes prints what was believed about March before and after the
+// correction, and what the correction changed, field by field.
 func changes(ctx context.Context, lg *chronicle.Log, hiredAt, correctedAt time.Time) error {
+	// -----------------------------------------------------------------
+	// 4. The bitemporal question. Same stretch of world-time, two
+	//    different beliefs, both correctly retrievable.
+	// -----------------------------------------------------------------
+	section("4. What did we believe, and when?")
+	err := believed(ctx, lg, march(), hiredAt, "in January")
+	if err != nil {
+		return err
+	}
+	err = believed(ctx, lg, march(), correctedAt, "in September")
+	if err != nil {
+		return err
+	}
+
 	// -----------------------------------------------------------------
 	// 5. What the correction actually changed, field by field.
 	// -----------------------------------------------------------------

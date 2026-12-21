@@ -516,8 +516,13 @@ func isExclusionViolation(err error) bool {
 	if errors.As(err, &st) {
 		return st.SQLState() == "23P01"
 	}
-	return strings.Contains(err.Error(), "23P01") ||
-		strings.Contains(err.Error(), "conflicting key value violates exclusion constraint")
+	// The fallback for a driver without SQLState, as the doc comment says.
+	// ast-grep-ignore: no-error-string-matching
+	if strings.Contains(err.Error(), "23P01") {
+		return true
+	}
+	// ast-grep-ignore: no-error-string-matching
+	return strings.Contains(err.Error(), "conflicting key value violates exclusion constraint")
 }
 
 // isSchemaRejection reports whether err is the schema itself refusing a

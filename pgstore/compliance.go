@@ -326,14 +326,19 @@ func scanHold(sc scanner) (chronicle.Hold, error) {
 }
 
 // isUniqueViolation reports whether err is Postgres's 23505, raised when a
-// primary key or unique constraint rejects a row.
+// primary key or unique constraint rejects a row. The text fallback is for a
+// driver without SQLState, as in [isExclusionViolation].
 func isUniqueViolation(err error) bool {
 	var st sqlStater
 	if errors.As(err, &st) {
 		return st.SQLState() == "23505"
 	}
-	return strings.Contains(err.Error(), "23505") ||
-		strings.Contains(err.Error(), "duplicate key value violates unique constraint")
+	// ast-grep-ignore: no-error-string-matching
+	if strings.Contains(err.Error(), "23505") {
+		return true
+	}
+	// ast-grep-ignore: no-error-string-matching
+	return strings.Contains(err.Error(), "duplicate key value violates unique constraint")
 }
 
 // Compile-time assertions that the adapter carries the compliance

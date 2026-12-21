@@ -43,7 +43,7 @@ func (s *MemStore) Delete(ctx context.Context, ids []RecordID) (int, error) {
 		return 0, nil
 	}
 
-	now := time.Now().UTC()
+	now := SystemClock.Now()
 	kept := make([]Record, 0, len(s.recs)-len(doomed))
 	for i := range s.recs {
 		r := &s.recs[i]
@@ -138,7 +138,7 @@ func (s *MemStore) PlaceHold(ctx context.Context, h Hold) (Hold, error) {
 	}
 
 	h.EffectiveFrom = utcOrZero(h.EffectiveFrom)
-	h.PlacedAt = time.Now().UTC()
+	h.PlacedAt = SystemClock.Now()
 	h.ReleasedAt = time.Time{}
 	h.ReleasedBy = Actor{}
 	h.ReleaseReason = ""
@@ -172,7 +172,7 @@ func (s *MemStore) ReleaseHold(ctx context.Context, id string, by Actor, reason 
 	if !s.holds[idx].ReleasedAt.IsZero() {
 		return Hold{}, &HoldError{ID: id, Err: ErrHoldReleased}
 	}
-	s.holds[idx].ReleasedAt = time.Now().UTC()
+	s.holds[idx].ReleasedAt = SystemClock.Now()
 	s.holds[idx].ReleasedBy = by
 	s.holds[idx].ReleaseReason = reason
 	return s.holds[idx], nil

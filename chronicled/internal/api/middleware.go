@@ -198,6 +198,9 @@ func (s *Server) recovering(next http.Handler) http.Handler {
 // the loggable identity.
 func (s *Server) logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The duration is only for the log line, and it needs the monotonic
+		// wall clock, not the injected one.
+		// ast-grep-ignore: no-time-now-in-library
 		start := time.Now()
 		holder := &principalHolder{}
 		r = r.WithContext(context.WithValue(r.Context(), principalCtxKey, holder))
@@ -214,6 +217,7 @@ func (s *Server) logging(next http.Handler) http.Handler {
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,
+			// ast-grep-ignore: no-time-now-in-library
 			"duration_ms", time.Since(start).Milliseconds(),
 			"actor", actorID,
 		)

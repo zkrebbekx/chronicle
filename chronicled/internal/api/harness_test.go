@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zkrebbekx/chronicle"
 
@@ -56,6 +57,14 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+// aheadClock is the clock the retention sweep reads in tests: an hour ahead
+// of the wall clock. It ages every superseded record past a 1ns KeepFor
+// without a sleep, and puts a released hold in the past whatever the skew
+// between this process and the database.
+func aheadClock() chronicle.Clock {
+	return chronicle.ClockFunc(func() time.Time { return time.Now().Add(time.Hour).UTC() })
+}
+
 // newHarness serves a log over a MemStore. The log always has a keyring;
 // opts adds to it.
 func newHarness(t *testing.T, opts ...chronicle.Option) *harness {
@@ -69,6 +78,7 @@ func newHarness(t *testing.T, opts ...chronicle.Option) *harness {
 		Keyring: keyring,
 		Auth:    testAuth(t),
 		Logger:  discardLogger(),
+		Clock:   aheadClock(),
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
