@@ -262,7 +262,7 @@ func faults() []fault {
 			newStore: func(t chroniclefest.T) chronicle.Store {
 				return &mapRecords{base: newBase(t), fn: func(r chronicle.Record) chronicle.Record {
 					if r.TxTo.IsZero() {
-						r.TxTo = farFuture
+						r.TxTo = farFuture()
 					}
 					return r
 				}}

@@ -317,25 +317,8 @@ func (l *Log) write(ctx context.Context, kind, entityID string, data []byte, val
 	if err := l.checkKind(kind); err != nil {
 		return Result{}, err
 	}
-	if entityID == "" {
-		return Result{}, ErrMissingEntityID
-	}
-	if actor.ID == "" {
-		return Result{}, ErrMissingActor
-	}
-	// NUL is rejected here for the same reason it is rejected in metadata
-	// below: a text column cannot hold it, so a write MemStore accepted would
-	// fail on pgstore with a driver error. One behaviour, everywhere.
-	for _, f := range [...]struct{ name, s string }{
-		{"kind", kind},
-		{"entity ID", entityID},
-		{"actor ID", actor.ID},
-		{"actor type", actor.Type},
-		{"actor name", actor.Name},
-	} {
-		if strings.ContainsRune(f.s, 0) {
-			return Result{}, fmt.Errorf("chronicle: %s contains a NUL byte: %w", f.name, ErrInvalidField)
-		}
+	if err := checkWriteTarget(kind, entityID, actor); err != nil {
+		return Result{}, err
 	}
 	valid = valid.UTC()
 	if err := valid.Validate(); err != nil {
@@ -346,23 +329,8 @@ func (l *Log) write(ctx context.Context, kind, entityID string, data []byte, val
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if strings.ContainsRune(o.reason, 0) {
-		return Result{}, fmt.Errorf("chronicle: reason contains a NUL byte: %w", ErrInvalidField)
-	}
-	for k, v := range o.meta {
-		if strings.HasPrefix(k, MetaReservedPrefix) {
-			return Result{}, fmt.Errorf("chronicle: metadata key %q: %w", k, ErrReservedMeta)
-		}
-		// NUL is rejected here, at the boundary, rather than left to the
-		// store: jsonb cannot hold a NUL inside a string, so a write MemStore
-		// accepted would fail on pgstore with a raw driver error. One
-		// behaviour, everywhere, decided by the library.
-		if strings.ContainsRune(k, 0) {
-			return Result{}, fmt.Errorf("chronicle: metadata key %q contains a NUL byte: %w", k, ErrInvalidMeta)
-		}
-		if strings.ContainsRune(v, 0) {
-			return Result{}, fmt.Errorf("chronicle: metadata value under key %q contains a NUL byte: %w", k, ErrInvalidMeta)
-		}
+	if err := o.check(); err != nil {
+		return Result{}, err
 	}
 	if o.subject != "" {
 		var err error
@@ -380,7 +348,6 @@ func (l *Log) write(ctx context.Context, kind, entityID string, data []byte, val
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	var lastConflict error
 	for attempt := 0; ; attempt++ {
 		res, err := l.attemptLocked(ctx, kind, entityID, data, valid, actor, intent, o)
 		if err == nil {
@@ -393,18 +360,106 @@ func (l *Log) write(ctx context.Context, kind, entityID string, data []byte, val
 		// state it held a lock over. It can still, if something outside
 		// chronicle wrote an overlapping record into the same table, and the
 		// honest response to that is to look again rather than to insist.
-		lastConflict = err
 		if attempt >= l.retries {
 			return Result{}, &ConflictError{
 				Reason:   "lost the race for " + kind + "/" + entityID,
 				Attempts: attempt + 1,
-				Err:      lastConflict,
+				Err:      err,
 			}
 		}
 		if err := sleepBackoff(ctx, attempt); err != nil {
 			return Result{}, err
 		}
 	}
+}
+
+// checkWriteTarget validates who writes and to which entity.
+//
+// NUL is rejected here for the same reason it is rejected in metadata: a text
+// column cannot hold it, so a write MemStore accepted would fail on pgstore
+// with a driver error. One behaviour, everywhere.
+func checkWriteTarget(kind, entityID string, actor Actor) error {
+	if entityID == "" {
+		return ErrMissingEntityID
+	}
+	if actor.ID == "" {
+		return ErrMissingActor
+	}
+	for _, f := range [...]struct{ name, s string }{
+		{"kind", kind},
+		{"entity ID", entityID},
+		{"actor ID", actor.ID},
+		{"actor type", actor.Type},
+		{"actor name", actor.Name},
+	} {
+		if strings.ContainsRune(f.s, 0) {
+			return fmt.Errorf("chronicle: %s contains a NUL byte: %w", f.name, ErrInvalidField)
+		}
+	}
+	return nil
+}
+
+// check validates the reason and metadata of a write.
+//
+// NUL is rejected here, at the boundary, rather than left to the store: jsonb
+// cannot hold a NUL inside a string, so a write MemStore accepted would fail
+// on pgstore with a raw driver error. One behaviour, everywhere, decided by
+// the library.
+func (o *writeOpts) check() error {
+	if strings.ContainsRune(o.reason, 0) {
+		return fmt.Errorf("chronicle: reason contains a NUL byte: %w", ErrInvalidField)
+	}
+	for k, v := range o.meta {
+		if strings.HasPrefix(k, MetaReservedPrefix) {
+			return fmt.Errorf("chronicle: metadata key %q: %w", k, ErrReservedMeta)
+		}
+		if strings.ContainsRune(k, 0) {
+			return fmt.Errorf("chronicle: metadata key %q contains a NUL byte: %w", k, ErrInvalidMeta)
+		}
+		if strings.ContainsRune(v, 0) {
+			return fmt.Errorf("chronicle: metadata value under key %q contains a NUL byte: %w", k, ErrInvalidMeta)
+		}
+	}
+	return nil
+}
+
+// errPlanNotRun reports a Store that returned success from Apply without
+// running the plan.
+var errPlanNotRun = errors.New("did not execute the plan (Store.Apply contract violation)")
+
+// overlappingOnly returns the records of current whose valid interval
+// overlaps valid, in a new slice.
+func overlappingOnly(current []Record, valid Interval) []Record {
+	var out []Record
+	for i := range current {
+		if current[i].Valid().Overlaps(valid) {
+			out = append(out, current[i])
+		}
+	}
+	return out
+}
+
+// splitLocked supersedes every overlapping record and appends to inserts the
+// remainders that survive outside valid. It returns the inserts and the IDs
+// of the superseded records.
+func (l *Log) splitLocked(overlapping []Record, valid Interval, txAt time.Time, inserts []Record) ([]Record, []RecordID) {
+	superseded := make([]RecordID, 0, len(overlapping))
+	for i := range overlapping {
+		r := &overlapping[i]
+		superseded = append(superseded, r.ID)
+
+		// Left remainder: the part of r that starts before the new interval.
+		if r.Valid().StartsBefore(valid) {
+			inserts = append(inserts, l.remainderLocked(*r, Interval{From: r.ValidFrom, To: valid.From}, txAt))
+		}
+		// Right remainder: the part of r that outlasts the new interval. An
+		// unbounded r always has one unless the new interval is unbounded too,
+		// which is exactly what ExtendsBeyond encodes.
+		if r.Valid().ExtendsBeyond(valid) {
+			inserts = append(inserts, l.remainderLocked(*r, Interval{From: valid.To, To: r.ValidTo}, txAt))
+		}
+	}
+	return inserts, superseded
 }
 
 // backoffBase and backoffCap bound the pause between retries.
@@ -420,11 +475,10 @@ const (
 // preserves whatever phase they were already in; a random one breaks it. The
 // doubling keeps a genuinely hot entity from spinning.
 func sleepBackoff(ctx context.Context, attempt int) error {
-	window := backoffBase << min(attempt, 6)
-	if window > backoffCap {
-		window = backoffCap
-	}
-	timer := time.NewTimer(rand.N(window) + time.Microsecond)
+	window := min(backoffBase<<min(attempt, 6), backoffCap)
+	// The jitter only has to differ between writers; nothing depends on it
+	// being unpredictable.
+	timer := time.NewTimer(rand.N(window) + time.Microsecond) //nolint:gosec // G404: see above.
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -444,8 +498,7 @@ func (l *Log) sealForSubject(ctx context.Context, o *writeOpts, kind, entityID s
 	}
 	key, err := l.keyring.Key(ctx, o.subject)
 	if err != nil {
-		var ke *KeyError
-		if errors.As(err, &ke) {
+		if _, ok := errors.AsType[*KeyError](err); ok {
 			return nil, err
 		}
 		return nil, &KeyError{Subject: o.subject, Err: err}
@@ -490,12 +543,7 @@ func (l *Log) attemptLocked(ctx context.Context, kind, entityID string, data []b
 	plan := func(current []Record, txAt time.Time) (Write, error) {
 		overlapping := current
 		if l.chain {
-			overlapping = overlapping[:0:0]
-			for _, r := range current {
-				if r.Valid().Overlaps(valid) {
-					overlapping = append(overlapping, r)
-				}
-			}
+			overlapping = overlappingOnly(current, valid)
 		}
 
 		// Record IDs lead with the transaction instant, so they are minted
@@ -516,21 +564,7 @@ func (l *Log) attemptLocked(ctx context.Context, kind, entityID string, data []b
 			Meta:      o.meta,
 		})
 
-		superseded = make([]RecordID, 0, len(overlapping))
-		for _, r := range overlapping {
-			superseded = append(superseded, r.ID)
-
-			// Left remainder: the part of r that starts before the new interval.
-			if r.Valid().StartsBefore(valid) {
-				inserts = append(inserts, l.remainderLocked(r, Interval{From: r.ValidFrom, To: valid.From}, txAt))
-			}
-			// Right remainder: the part of r that outlasts the new interval. An
-			// unbounded r always has one unless the new interval is unbounded too,
-			// which is exactly what ExtendsBeyond encodes.
-			if r.Valid().ExtendsBeyond(valid) {
-				inserts = append(inserts, l.remainderLocked(r, Interval{From: valid.To, To: r.ValidTo}, txAt))
-			}
-		}
+		inserts, superseded = l.splitLocked(overlapping, valid, txAt, inserts)
 		if l.chain {
 			chainStamp(kind, entityID, current, inserts)
 		}
@@ -552,7 +586,7 @@ func (l *Log) attemptLocked(ctx context.Context, kind, entityID string, data []b
 	// contract violation that would otherwise surface as an index panic below,
 	// blamed on the log rather than the store that earned it.
 	if len(inserts) == 0 {
-		return Result{}, fmt.Errorf("chronicle: store %T reported success but did not execute the plan (Store.Apply contract violation)", l.store)
+		return Result{}, fmt.Errorf("chronicle: store %T reported success but %w", l.store, errPlanNotRun)
 	}
 
 	// The store has the last word on transaction time, and the ratchet is

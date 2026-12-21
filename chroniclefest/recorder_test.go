@@ -1,7 +1,9 @@
 package chroniclefest_test
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -46,8 +48,13 @@ func newRecorder(name string) *recorder {
 	return &recorder{shared: &recorded{}, name: name}
 }
 
-func (r *recorder) Helper()      {}
+func (r *recorder) Helper() {}
+
 func (r *recorder) Name() string { return r.name }
+
+// Context returns a context that is never canceled: a recorder runs its
+// cleanups itself, so there is no point at which it must cancel.
+func (r *recorder) Context() context.Context { return context.Background() }
 
 func (r *recorder) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
 
@@ -65,12 +72,6 @@ func (r *recorder) Fatalf(format string, args ...any) {
 	panic(abort{})
 }
 
-func (r *recorder) report(msg string) {
-	r.shared.mu.Lock()
-	defer r.shared.mu.Unlock()
-	r.shared.failures = append(r.shared.failures, failure{Test: r.name, Msg: msg})
-}
-
 // Run runs f as a subtest. A Fatal inside f unwinds to here and no further,
 // which is what *testing.T does with runtime.Goexit.
 func (r *recorder) Run(name string, f func(chroniclefest.T)) bool {
@@ -79,6 +80,12 @@ func (r *recorder) Run(name string, f func(chroniclefest.T)) bool {
 	sub.protect(func() { f(sub) })
 	sub.runCleanups()
 	return r.count() == before
+}
+
+func (r *recorder) report(msg string) {
+	r.shared.mu.Lock()
+	defer r.shared.mu.Unlock()
+	r.shared.failures = append(r.shared.failures, failure{Test: r.name, Msg: msg})
 }
 
 // protect runs f, swallowing an abort panic and letting any other panic
@@ -98,8 +105,8 @@ func (r *recorder) protect(f func()) {
 // runCleanups runs registered cleanups last-in-first-out, as testing does,
 // protecting each so that a Fatal in one still lets the rest run.
 func (r *recorder) runCleanups() {
-	for i := len(r.cleanups) - 1; i >= 0; i-- {
-		r.protect(r.cleanups[i])
+	for _, v := range slices.Backward(r.cleanups) {
+		r.protect(v)
 	}
 	r.cleanups = nil
 }

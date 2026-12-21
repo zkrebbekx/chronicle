@@ -189,8 +189,8 @@ type Write struct {
 func (w Write) Entities() []EntityRef {
 	seen := make(map[EntityRef]struct{}, len(w.Insert))
 	out := make([]EntityRef, 0, len(w.Insert))
-	for _, r := range w.Insert {
-		ref := EntityRef{Kind: r.Kind, EntityID: r.EntityID}
+	for i := range w.Insert {
+		ref := EntityRef{Kind: w.Insert[i].Kind, EntityID: w.Insert[i].EntityID}
 		if _, ok := seen[ref]; ok {
 			continue
 		}

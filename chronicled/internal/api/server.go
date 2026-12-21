@@ -12,6 +12,7 @@ import (
 	"net/http"
 
 	"github.com/zkrebbekx/chronicle"
+
 	"github.com/zkrebbekx/chronicle/chronicled/internal/auth"
 )
 
@@ -41,6 +42,9 @@ type Deps struct {
 	// Ready reports whether the backing store is reachable, for /readyz.
 	// Nil means always ready (tests over MemStore).
 	Ready func(context.Context) error
+	// Clock gives the retention cutoff its "now". Nil means
+	// chronicle.SystemClock.
+	Clock chronicle.Clock
 }
 
 // Server carries the dependencies into the handlers.
@@ -52,6 +56,7 @@ type Server struct {
 	auth    *auth.Authenticator
 	logger  *slog.Logger
 	ready   func(context.Context) error
+	clock   chronicle.Clock
 }
 
 // NewHandler builds the complete chronicled handler: routing, authentication,
@@ -64,6 +69,10 @@ func NewHandler(d Deps) http.Handler {
 		auth:    d.Auth,
 		logger:  d.Logger,
 		ready:   d.Ready,
+		clock:   d.Clock,
+	}
+	if s.clock == nil {
+		s.clock = chronicle.SystemClock
 	}
 	if hs, ok := d.Store.(chronicle.HoldStore); ok {
 		s.holds = hs

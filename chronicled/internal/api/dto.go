@@ -88,8 +88,9 @@ func toRecordDTO(r chronicle.Record) recordDTO {
 
 func toRecordDTOs(rs []chronicle.Record) []recordDTO {
 	out := make([]recordDTO, 0, len(rs))
-	for _, r := range rs {
-		out = append(out, toRecordDTO(r))
+	for i := range rs {
+		r := &rs[i]
+		out = append(out, toRecordDTO(*r))
 	}
 	return out
 }
@@ -230,7 +231,8 @@ func toFieldHistoryResponse(path string, validAt time.Time, revs []chronicle.Fie
 		ValidAt: fmtTime(validAt),
 		Changes: make([]fieldRevisionDTO, 0, len(revs)),
 	}
-	for _, r := range revs {
+	for i := range revs {
+		r := &revs[i]
 		from, err := toFieldValueDTO(r.From)
 		if err != nil {
 			return fieldHistoryResponse{}, err

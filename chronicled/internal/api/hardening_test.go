@@ -11,7 +11,7 @@ import (
 // time is chronicle's unbounded/now sentinel, and must not be accepted as a
 // literal timestamp on any path.
 func TestZeroTimeSentinelRejected(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	const zero = "0001-01-01T00:00:00Z"
 
 	t.Run("given the zero-time sentinel as a literal value", func(t *testing.T) {
@@ -43,7 +43,7 @@ func TestZeroTimeSentinelRejected(t *testing.T) {
 // byte-identical to a later read rather than the nanosecond input the store
 // never held.
 func TestValidTimeTruncatedToStorage(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	t.Run("given a write with nanosecond-precision validFrom", func(t *testing.T) {
 		resp, body := h.request(http.MethodPost, "/v1/employee/e1/records", writerToken,
 			putBody(`{"v":1}`, "2026-01-02T03:04:05.123456789Z"))
@@ -62,7 +62,7 @@ func TestValidTimeTruncatedToStorage(t *testing.T) {
 // TestNULInPathAndQueryIs400 pins F3: a NUL byte in a path segment or query
 // filter is a 400, not a 500 minted by pgstore's driver.
 func TestNULInPathAndQueryIs400(t *testing.T) {
-	h := newHarness(t, false)
+	h := newHarness(t)
 	t.Run("given a NUL byte in a read request", func(t *testing.T) {
 		cases := []struct{ name, path string }{
 			{"the kind path segment", "/v1/a%00b/e1"},
@@ -88,9 +88,10 @@ func TestNULInPathAndQueryIs400(t *testing.T) {
 // oversized values rejected identically rather than each endpoint inventing
 // its own meaning for them.
 func TestLimitContract(t *testing.T) {
-	h := newHarness(t, false)
-	if resp, body := h.request(http.MethodPost, "/v1/employee/e1/records", writerToken,
-		putBody(`{"v":1}`, "2026-01-01T00:00:00Z")); resp.StatusCode != http.StatusCreated {
+	h := newHarness(t)
+	resp, body := h.request(http.MethodPost, "/v1/employee/e1/records", writerToken,
+		putBody(`{"v":1}`, "2026-01-01T00:00:00Z"))
+	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("seed write: %d %s", resp.StatusCode, body)
 	}
 
@@ -157,15 +158,15 @@ func TestPanicIsRecoveredAsJSON(t *testing.T) {
 // panicking on a nil dereference — the invariant is enforced, not assumed.
 func TestWriteWithoutPrincipalFailsClosed(t *testing.T) {
 	t.Run("given a write handler reached with no principal in context", func(t *testing.T) {
-		h := newHarness(t, false)
+		h := newHarness(t)
 		s := &Server{log: h.log, store: h.store, logger: discardLogger()}
 		// Call the handler directly, bypassing the authenticate middleware
 		// that would normally install the principal.
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/employee/e1/records",
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/employee/e1/records",
 			strings.NewReader(`{"data":{"v":1},"validFrom":"2026-01-01T00:00:00Z"}`))
 		req.Header.Set("Content-Type", "application/json")
-		s.handleWrite(rec, req, false)
+		s.handleWrite(rec, req, s.log.Put)
 
 		t.Run("then it fails closed with an internal error, not a panic", func(t *testing.T) {
 			if rec.Code != http.StatusInternalServerError {

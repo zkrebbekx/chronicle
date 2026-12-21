@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -14,31 +14,32 @@ import (
 // helpers
 // ---------------------------------------------------------------------------
 
-var alice = Actor{ID: "u-1", Type: "user", Name: "Alice"}
-var bob = Actor{ID: "u-2", Type: "user", Name: "Bob"}
+func alice() Actor { return Actor{ID: "u-1", Type: "user", Name: "Alice"} }
+
+func bob() Actor { return Actor{ID: "u-2", Type: "user", Name: "Bob"} }
 
 const employee = "employee"
 
 func newTestLog(t *testing.T, opts ...Option) (*Log, *MemStore, *FixedClock) {
 	t.Helper()
-	clock := NewFixedClock(t0)
+	clock := NewFixedClock(t0())
 	store := NewMemStore()
 	all := append([]Option{WithClock(clock)}, opts...)
 	return NewLog(store, all...), store, clock
 }
 
-func mustPut(t *testing.T, l *Log, id string, data string, from, to time.Time) Result {
+func mustPut(t *testing.T, l *Log, id, data string, from, to time.Time) Result {
 	t.Helper()
-	res, err := l.Put(context.Background(), employee, id, []byte(data), from, to, alice)
+	res, err := l.Put(t.Context(), employee, id, []byte(data), from, to, alice())
 	if err != nil {
 		t.Fatalf("Put(%s, %s, %s) failed: %v", id, Between(from, to), data, err)
 	}
 	return res
 }
 
-func mustCorrect(t *testing.T, l *Log, id string, data string, from, to time.Time) Result {
+func mustCorrect(t *testing.T, l *Log, id, data string, from, to time.Time) Result {
 	t.Helper()
-	res, err := l.Correct(context.Background(), employee, id, []byte(data), from, to, bob)
+	res, err := l.Correct(t.Context(), employee, id, []byte(data), from, to, bob())
 	if err != nil {
 		t.Fatalf("Correct(%s, %s, %s) failed: %v", id, Between(from, to), data, err)
 	}
@@ -49,28 +50,17 @@ func mustCorrect(t *testing.T, l *Log, id string, data string, from, to time.Tim
 // comparable summary, ordered by valid start.
 func currentSegments(t *testing.T, l *Log, id string) []string {
 	t.Helper()
-	recs, err := l.History(context.Background(), employee, id, CurrentOnly())
+	recs, err := l.History(t.Context(), employee, id, CurrentOnly())
 	if err != nil {
 		t.Fatalf("History failed: %v", err)
 	}
-	sort.Slice(recs, func(i, j int) bool { return compareStarts(recs[i].ValidFrom, recs[j].ValidFrom) < 0 })
+	slices.SortFunc(recs, func(a, b Record) int { return compareStarts(a.ValidFrom, b.ValidFrom) })
 	out := make([]string, len(recs))
-	for i, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		out[i] = fmt.Sprintf("%s=%s", r.Valid(), r.Data)
 	}
 	return out
-}
-
-func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // assertInvariants checks everything the library promises about a store's
@@ -79,14 +69,15 @@ func equalStrings(a, b []string) bool {
 func assertInvariants(t *testing.T, store *MemStore) {
 	t.Helper()
 
-	recs, _, err := store.Query(context.Background(), Query{})
+	recs, _, err := store.Query(t.Context(), Query{})
 	if err != nil {
 		t.Fatalf("Query failed: %v", err)
 	}
 
 	byEntity := map[entityKey][]Record{}
 	seenID := map[RecordID]bool{}
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		if seenID[r.ID] {
 			t.Fatalf("duplicate record ID %s", r.ID)
 		}
@@ -113,7 +104,7 @@ func assertInvariants(t *testing.T, store *MemStore) {
 			t.Fatalf("record %s has no actor", r.ID)
 		}
 		key := entityKey{kind: r.Kind, entityID: r.EntityID}
-		byEntity[key] = append(byEntity[key], r)
+		byEntity[key] = append(byEntity[key], *r)
 	}
 
 	// The headline invariant: at any transaction instant, an entity's current
@@ -122,9 +113,10 @@ func assertInvariants(t *testing.T, store *MemStore) {
 	// instant's set became.
 	for key, ers := range byEntity {
 		var current []Record
-		for _, r := range ers {
+		for i := range ers {
+			r := &ers[i]
 			if r.IsCurrent() {
-				current = append(current, r)
+				current = append(current, *r)
 			}
 		}
 		for i := 0; i < len(current); i++ {
@@ -142,19 +134,21 @@ func assertInvariants(t *testing.T, store *MemStore) {
 	// The same check, applied at every distinct transaction instant that has
 	// ever existed: the tiling must have been non-overlapping then too.
 	instants := map[time.Time]bool{}
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		instants[r.TxFrom] = true
 	}
 	for at := range instants {
 		perEntity := map[entityKey][]Record{}
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			if r.Tx().Contains(at) {
 				k := entityKey{kind: r.Kind, entityID: r.EntityID}
-				perEntity[k] = append(perEntity[k], r)
+				perEntity[k] = append(perEntity[k], *r)
 			}
 		}
 		for key, ers := range perEntity {
-			for i := 0; i < len(ers); i++ {
+			for i := range ers {
 				for j := i + 1; j < len(ers); j++ {
 					if ers[i].Valid().Overlaps(ers[j].Valid()) {
 						t.Fatalf("at tx instant %s entity %s/%s had overlapping records %s (%s) and %s (%s)",
@@ -173,24 +167,24 @@ func assertInvariants(t *testing.T, store *MemStore) {
 
 func TestRetroactiveCorrectionPreservesPriorBelief(t *testing.T) {
 	t.Run("given a salary asserted for March and then retroactively corrected", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		l, store, clock := newTestLog(t)
 
 		// In March we record that Alice earns 50000 from 1 March onwards.
-		clock.Set(t2)
-		first := mustPut(t, l, "alice", `{"salary":50000}`, t2, time.Time{})
+		clock.Set(t2())
+		first := mustPut(t, l, "alice", `{"salary":50000}`, t2(), time.Time{})
 		originalBelief := first.TxAt
 
 		// In April we discover the March figure was wrong: it was always
 		// 60000. This is a correction, not a raise — the valid interval is the
 		// same stretch of world-time.
-		clock.Set(t3)
-		second := mustCorrect(t, l, "alice", `{"salary":60000}`, t2, time.Time{})
+		clock.Set(t3())
+		second := mustCorrect(t, l, "alice", `{"salary":60000}`, t2(), time.Time{})
 		correctedBelief := second.TxAt
 
 		t.Run("when asked what we believe now about March", func(t *testing.T) {
 			t.Run("then the corrected figure is returned", func(t *testing.T) {
-				rec, err := l.Get(ctx, employee, "alice", As{ValidAt: t2})
+				rec, err := l.Get(ctx, employee, "alice", As{ValidAt: t2()})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
 				}
@@ -202,7 +196,7 @@ func TestRetroactiveCorrectionPreservesPriorBelief(t *testing.T) {
 
 		t.Run("when asked what we believed in March about March", func(t *testing.T) {
 			t.Run("then the original figure is still returned", func(t *testing.T) {
-				rec, err := l.Get(ctx, employee, "alice", As{ValidAt: t2, TxAt: originalBelief})
+				rec, err := l.Get(ctx, employee, "alice", As{ValidAt: t2(), TxAt: originalBelief})
 				if err != nil {
 					t.Fatalf("Get at the original transaction instant failed: %v", err)
 				}
@@ -213,7 +207,7 @@ func TestRetroactiveCorrectionPreservesPriorBelief(t *testing.T) {
 			})
 
 			t.Run("then that record is marked superseded at the moment of correction", func(t *testing.T) {
-				rec, err := l.Get(ctx, employee, "alice", As{ValidAt: t2, TxAt: originalBelief})
+				rec, err := l.Get(ctx, employee, "alice", As{ValidAt: t2(), TxAt: originalBelief})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
 				}
@@ -254,8 +248,8 @@ func TestRetroactiveCorrectionPreservesPriorBelief(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
 				}
-				if rec.Actor.ID != bob.ID {
-					t.Fatalf("Actor = %v; want %v", rec.Actor, bob)
+				if rec.Actor.ID != bob().ID {
+					t.Fatalf("Actor = %v; want %v", rec.Actor, bob())
 				}
 			})
 			t.Run("then corrections are findable in history by intent", func(t *testing.T) {
@@ -290,7 +284,7 @@ func TestRetroactiveCorrectionPreservesPriorBelief(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPutOverlapCases(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	cases := []struct {
 		name string
@@ -301,14 +295,14 @@ func TestPutOverlapCases(t *testing.T) {
 	}{
 		{
 			name:     "identical intervals",
-			existing: Between(t1, t3),
-			incoming: Between(t1, t3),
+			existing: Between(t1(), t3()),
+			incoming: Between(t1(), t3()),
 			want:     []string{"[2026-02-01T00:00:00Z, 2026-04-01T00:00:00Z)=new"},
 		},
 		{
 			name:     "incoming nested strictly inside existing",
-			existing: Between(t0, t5),
-			incoming: Between(t2, t3),
+			existing: Between(t0(), t5()),
+			incoming: Between(t2(), t3()),
 			want: []string{
 				"[2026-01-01T00:00:00Z, 2026-03-01T00:00:00Z)=old",
 				"[2026-03-01T00:00:00Z, 2026-04-01T00:00:00Z)=new",
@@ -317,14 +311,14 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "incoming contains existing",
-			existing: Between(t2, t3),
-			incoming: Between(t0, t5),
+			existing: Between(t2(), t3()),
+			incoming: Between(t0(), t5()),
 			want:     []string{"[2026-01-01T00:00:00Z, 2026-06-01T00:00:00Z)=new"},
 		},
 		{
 			name:     "left overlap: incoming starts before and ends inside",
-			existing: Between(t2, t5),
-			incoming: Between(t0, t3),
+			existing: Between(t2(), t5()),
+			incoming: Between(t0(), t3()),
 			want: []string{
 				"[2026-01-01T00:00:00Z, 2026-04-01T00:00:00Z)=new",
 				"[2026-04-01T00:00:00Z, 2026-06-01T00:00:00Z)=old",
@@ -332,8 +326,8 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "right overlap: incoming starts inside and ends after",
-			existing: Between(t0, t3),
-			incoming: Between(t2, t5),
+			existing: Between(t0(), t3()),
+			incoming: Between(t2(), t5()),
 			want: []string{
 				"[2026-01-01T00:00:00Z, 2026-03-01T00:00:00Z)=old",
 				"[2026-03-01T00:00:00Z, 2026-06-01T00:00:00Z)=new",
@@ -341,8 +335,8 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "adjacent, incoming immediately after: no supersession",
-			existing: Between(t0, t2),
-			incoming: Between(t2, t4),
+			existing: Between(t0(), t2()),
+			incoming: Between(t2(), t4()),
 			want: []string{
 				"[2026-01-01T00:00:00Z, 2026-03-01T00:00:00Z)=old",
 				"[2026-03-01T00:00:00Z, 2026-05-01T00:00:00Z)=new",
@@ -350,8 +344,8 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "adjacent, incoming immediately before: no supersession",
-			existing: Between(t2, t4),
-			incoming: Between(t0, t2),
+			existing: Between(t2(), t4()),
+			incoming: Between(t0(), t2()),
 			want: []string{
 				"[2026-01-01T00:00:00Z, 2026-03-01T00:00:00Z)=new",
 				"[2026-03-01T00:00:00Z, 2026-05-01T00:00:00Z)=old",
@@ -359,8 +353,8 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "disjoint with a gap",
-			existing: Between(t0, t1),
-			incoming: Between(t3, t4),
+			existing: Between(t0(), t1()),
+			incoming: Between(t3(), t4()),
 			want: []string{
 				"[2026-01-01T00:00:00Z, 2026-02-01T00:00:00Z)=old",
 				"[2026-04-01T00:00:00Z, 2026-05-01T00:00:00Z)=new",
@@ -368,8 +362,8 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "existing unbounded, incoming bounded inside it",
-			existing: Since(t0),
-			incoming: Between(t2, t3),
+			existing: Since(t0()),
+			incoming: Between(t2(), t3()),
 			want: []string{
 				"[2026-01-01T00:00:00Z, 2026-03-01T00:00:00Z)=old",
 				"[2026-03-01T00:00:00Z, 2026-04-01T00:00:00Z)=new",
@@ -378,8 +372,8 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "existing unbounded, incoming bounded and starting earlier",
-			existing: Since(t2),
-			incoming: Between(t0, t3),
+			existing: Since(t2()),
+			incoming: Between(t0(), t3()),
 			want: []string{
 				"[2026-01-01T00:00:00Z, 2026-04-01T00:00:00Z)=new",
 				"[2026-04-01T00:00:00Z, ∞)=old",
@@ -387,8 +381,8 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "existing bounded, incoming unbounded from inside it",
-			existing: Between(t0, t3),
-			incoming: Since(t2),
+			existing: Between(t0(), t3()),
+			incoming: Since(t2()),
 			want: []string{
 				"[2026-01-01T00:00:00Z, 2026-03-01T00:00:00Z)=old",
 				"[2026-03-01T00:00:00Z, ∞)=new",
@@ -396,20 +390,20 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "existing bounded, incoming unbounded from before it",
-			existing: Between(t2, t3),
-			incoming: Since(t0),
+			existing: Between(t2(), t3()),
+			incoming: Since(t0()),
 			want:     []string{"[2026-01-01T00:00:00Z, ∞)=new"},
 		},
 		{
 			name:     "both unbounded, same start",
-			existing: Since(t1),
-			incoming: Since(t1),
+			existing: Since(t1()),
+			incoming: Since(t1()),
 			want:     []string{"[2026-02-01T00:00:00Z, ∞)=new"},
 		},
 		{
 			name:     "both unbounded, incoming starts later",
-			existing: Since(t1),
-			incoming: Since(t3),
+			existing: Since(t1()),
+			incoming: Since(t3()),
 			want: []string{
 				"[2026-02-01T00:00:00Z, 2026-04-01T00:00:00Z)=old",
 				"[2026-04-01T00:00:00Z, ∞)=new",
@@ -417,14 +411,14 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "both unbounded, incoming starts earlier",
-			existing: Since(t3),
-			incoming: Since(t1),
+			existing: Since(t3()),
+			incoming: Since(t1()),
 			want:     []string{"[2026-02-01T00:00:00Z, ∞)=new"},
 		},
 		{
 			name:     "existing unbounded at the start, incoming bounded inside",
-			existing: Until(t5),
-			incoming: Between(t1, t3),
+			existing: Until(t5()),
+			incoming: Between(t1(), t3()),
 			want: []string{
 				"[-∞, 2026-02-01T00:00:00Z)=old",
 				"[2026-02-01T00:00:00Z, 2026-04-01T00:00:00Z)=new",
@@ -434,7 +428,7 @@ func TestPutOverlapCases(t *testing.T) {
 		{
 			name:     "existing covers all of time, incoming bounded inside",
 			existing: Always(),
-			incoming: Between(t1, t3),
+			incoming: Between(t1(), t3()),
 			want: []string{
 				"[-∞, 2026-02-01T00:00:00Z)=old",
 				"[2026-02-01T00:00:00Z, 2026-04-01T00:00:00Z)=new",
@@ -443,14 +437,14 @@ func TestPutOverlapCases(t *testing.T) {
 		},
 		{
 			name:     "incoming covers all of time",
-			existing: Between(t1, t3),
+			existing: Between(t1(), t3()),
 			incoming: Always(),
 			want:     []string{"[-∞, ∞)=new"},
 		},
 		{
 			name:     "existing unbounded at the start, incoming unbounded at the start too",
-			existing: Until(t5),
-			incoming: Until(t2),
+			existing: Until(t5()),
+			incoming: Until(t2()),
 			want: []string{
 				"[-∞, 2026-03-01T00:00:00Z)=new",
 				"[2026-03-01T00:00:00Z, 2026-06-01T00:00:00Z)=old",
@@ -461,17 +455,17 @@ func TestPutOverlapCases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run("given an existing record and an incoming write that are "+tc.name, func(t *testing.T) {
 			l, store, _ := newTestLog(t)
-			if _, err := l.PutInterval(ctx, employee, "e", []byte("old"), tc.existing, alice); err != nil {
+			if _, err := l.PutInterval(ctx, employee, "e", []byte("old"), tc.existing, alice()); err != nil {
 				t.Fatalf("writing the existing record failed: %v", err)
 			}
-			if _, err := l.PutInterval(ctx, employee, "e", []byte("new"), tc.incoming, bob); err != nil {
+			if _, err := l.PutInterval(ctx, employee, "e", []byte("new"), tc.incoming, bob()); err != nil {
 				t.Fatalf("writing the incoming record failed: %v", err)
 			}
 
 			t.Run("when the current tiling is read", func(t *testing.T) {
 				got := currentSegments(t, l, "e")
 				t.Run("then the intervals are split as expected", func(t *testing.T) {
-					if !equalStrings(got, tc.want) {
+					if !slices.Equal(got, tc.want) {
 						t.Fatalf("current tiling:\n got %v\nwant %v", got, tc.want)
 					}
 				})
@@ -485,13 +479,13 @@ func TestPutOverlapCases(t *testing.T) {
 
 func TestPutRemainderAttribution(t *testing.T) {
 	t.Run("given an existing record split by a later writer", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		l, _, _ := newTestLog(t)
 
-		if _, err := l.Put(ctx, employee, "e", []byte(`{"v":1}`), t0, time.Time{}, alice, WithReason("hired"), WithMetaValue("src", "hr")); err != nil {
+		if _, err := l.Put(ctx, employee, "e", []byte(`{"v":1}`), t0(), time.Time{}, alice(), WithReason("hired"), WithMetaValue("src", "hr")); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
-		res, err := l.Put(ctx, employee, "e", []byte(`{"v":2}`), t2, t3, bob)
+		res, err := l.Put(ctx, employee, "e", []byte(`{"v":2}`), t2(), t3(), bob())
 		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
@@ -518,10 +512,10 @@ func TestPutRemainderAttribution(t *testing.T) {
 			})
 			t.Run("then they are attributed to the original author, not the splitter", func(t *testing.T) {
 				for _, r := range remainders {
-					if r.Actor.ID != alice.ID {
+					if r.Actor.ID != alice().ID {
 						t.Fatalf("remainder attributed to %s; want the original author %s — "+
 							"stamping the splitter on it would claim they asserted data they never sent",
-							r.Actor.ID, alice.ID)
+							r.Actor.ID, alice().ID)
 					}
 				}
 			})
@@ -539,7 +533,7 @@ func TestPutRemainderAttribution(t *testing.T) {
 				}
 				var found bool
 				for _, r := range recs {
-					if r.TxFrom.Equal(res.TxAt) && r.Actor.ID == bob.ID {
+					if r.TxFrom.Equal(res.TxAt) && r.Actor.ID == bob().ID {
 						found = true
 					}
 				}
@@ -553,13 +547,13 @@ func TestPutRemainderAttribution(t *testing.T) {
 
 func TestPutSupersessionIsNonDestructive(t *testing.T) {
 	t.Run("given a record superseded by a later write", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		l, store, clock := newTestLog(t)
 
-		clock.Set(t1)
-		first := mustPut(t, l, "e", "v1", t0, time.Time{})
-		clock.Set(t3)
-		second := mustPut(t, l, "e", "v2", t2, time.Time{})
+		clock.Set(t1())
+		first := mustPut(t, l, "e", "v1", t0(), time.Time{})
+		clock.Set(t3())
+		second := mustPut(t, l, "e", "v2", t2(), time.Time{})
 
 		t.Run("when the superseded record is inspected", func(t *testing.T) {
 			t.Run("then it still exists", func(t *testing.T) {
@@ -608,25 +602,25 @@ func TestPutSupersessionIsNonDestructive(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestWriteValidation(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a write with no actor", func(t *testing.T) {
 		l, _, _ := newTestLog(t)
 		t.Run("when it is attempted", func(t *testing.T) {
 			t.Run("then it fails with ErrMissingActor", func(t *testing.T) {
-				_, err := l.Put(ctx, employee, "e", []byte("x"), t0, t1, Actor{})
+				_, err := l.Put(ctx, employee, "e", []byte("x"), t0(), t1(), Actor{})
 				if !errors.Is(err, ErrMissingActor) {
 					t.Fatalf("Put with no actor = %v; want ErrMissingActor", err)
 				}
 			})
 			t.Run("then an actor with only a display name is still rejected", func(t *testing.T) {
-				_, err := l.Put(ctx, employee, "e", []byte("x"), t0, t1, Actor{Name: "system"})
+				_, err := l.Put(ctx, employee, "e", []byte("x"), t0(), t1(), Actor{Name: "system"})
 				if !errors.Is(err, ErrMissingActor) {
 					t.Fatalf("Put with a nameless-but-unidentified actor = %v; want ErrMissingActor", err)
 				}
 			})
 			t.Run("then Correct rejects it too", func(t *testing.T) {
-				_, err := l.Correct(ctx, employee, "e", []byte("x"), t0, t1, Actor{})
+				_, err := l.Correct(ctx, employee, "e", []byte("x"), t0(), t1(), Actor{})
 				if !errors.Is(err, ErrMissingActor) {
 					t.Fatalf("Correct with no actor = %v; want ErrMissingActor", err)
 				}
@@ -649,14 +643,14 @@ func TestWriteValidation(t *testing.T) {
 			name     string
 			from, to time.Time
 		}{
-			{"empty (zero width)", t1, t1},
-			{"inverted", t3, t1},
-			{"inverted by a nanosecond", t1.Add(time.Nanosecond), t1},
+			{"empty (zero width)", t1(), t1()},
+			{"inverted", t3(), t1()},
+			{"inverted by a nanosecond", t1().Add(time.Nanosecond), t1()},
 		}
 		for _, tc := range cases {
 			t.Run("when the interval is "+tc.name, func(t *testing.T) {
 				t.Run("then it fails with ErrInvalidInterval", func(t *testing.T) {
-					_, err := l.Put(ctx, employee, "e", []byte("x"), tc.from, tc.to, alice)
+					_, err := l.Put(ctx, employee, "e", []byte("x"), tc.from, tc.to, alice())
 					if !errors.Is(err, ErrInvalidInterval) {
 						t.Fatalf("Put(%s) = %v; want ErrInvalidInterval", Between(tc.from, tc.to), err)
 					}
@@ -673,7 +667,7 @@ func TestWriteValidation(t *testing.T) {
 		l, _, _ := newTestLog(t)
 		t.Run("when it is attempted", func(t *testing.T) {
 			t.Run("then it fails with ErrUnknownKind", func(t *testing.T) {
-				_, err := l.Put(ctx, "", "e", []byte("x"), t0, t1, alice)
+				_, err := l.Put(ctx, "", "e", []byte("x"), t0(), t1(), alice())
 				if !errors.Is(err, ErrUnknownKind) {
 					t.Fatalf("Put with no kind = %v; want ErrUnknownKind", err)
 				}
@@ -685,14 +679,14 @@ func TestWriteValidation(t *testing.T) {
 		l, _, _ := newTestLog(t, WithKinds(employee, "invoice"))
 		t.Run("when a registered kind is written", func(t *testing.T) {
 			t.Run("then it succeeds", func(t *testing.T) {
-				if _, err := l.Put(ctx, "invoice", "i-1", []byte("x"), t0, t1, alice); err != nil {
+				if _, err := l.Put(ctx, "invoice", "i-1", []byte("x"), t0(), t1(), alice()); err != nil {
 					t.Fatalf("Put with a registered kind failed: %v", err)
 				}
 			})
 		})
 		t.Run("when an unregistered kind is written", func(t *testing.T) {
 			t.Run("then it fails with ErrUnknownKind naming the kind", func(t *testing.T) {
-				_, err := l.Put(ctx, "porcupine", "p-1", []byte("x"), t0, t1, alice)
+				_, err := l.Put(ctx, "porcupine", "p-1", []byte("x"), t0(), t1(), alice())
 				if !errors.Is(err, ErrUnknownKind) {
 					t.Fatalf("Put with an unregistered kind = %v; want ErrUnknownKind", err)
 				}
@@ -724,7 +718,7 @@ func TestWriteValidation(t *testing.T) {
 		t.Run("when an empty kind is passed to WithKinds", func(t *testing.T) {
 			t.Run("then it is ignored rather than registered", func(t *testing.T) {
 				l2, _, _ := newTestLog(t, WithKinds("", "thing"))
-				if _, err := l2.Put(ctx, "", "e", []byte("x"), t0, t1, alice); !errors.Is(err, ErrUnknownKind) {
+				if _, err := l2.Put(ctx, "", "e", []byte("x"), t0(), t1(), alice()); !errors.Is(err, ErrUnknownKind) {
 					t.Fatalf("empty kind = %v; want ErrUnknownKind", err)
 				}
 			})
@@ -735,7 +729,7 @@ func TestWriteValidation(t *testing.T) {
 		l, _, _ := newTestLog(t)
 		t.Run("when it is attempted", func(t *testing.T) {
 			t.Run("then it fails rather than writing to a phantom entity", func(t *testing.T) {
-				_, err := l.Put(ctx, employee, "", []byte("x"), t0, t1, alice)
+				_, err := l.Put(ctx, employee, "", []byte("x"), t0(), t1(), alice())
 				if !errors.Is(err, ErrMissingEntityID) {
 					t.Fatalf("Put with no entity ID = %v; want ErrMissingEntityID", err)
 				}
@@ -759,15 +753,15 @@ func TestWriteValidation(t *testing.T) {
 
 	t.Run("given a cancelled context", func(t *testing.T) {
 		l, _, _ := newTestLog(t)
-		cancelled, cancel := context.WithCancel(context.Background())
+		cancelled, cancel := context.WithCancel(t.Context())
 		cancel()
 
 		t.Run("when any operation is attempted", func(t *testing.T) {
 			t.Run("then it reports the context error", func(t *testing.T) {
-				if _, err := l.Put(cancelled, employee, "e", []byte("x"), t0, t1, alice); !errors.Is(err, context.Canceled) {
+				if _, err := l.Put(cancelled, employee, "e", []byte("x"), t0(), t1(), alice()); !errors.Is(err, context.Canceled) {
 					t.Fatalf("Put = %v; want context.Canceled", err)
 				}
-				if _, err := l.Correct(cancelled, employee, "e", []byte("x"), t0, t1, alice); !errors.Is(err, context.Canceled) {
+				if _, err := l.Correct(cancelled, employee, "e", []byte("x"), t0(), t1(), alice()); !errors.Is(err, context.Canceled) {
 					t.Fatalf("Correct = %v; want context.Canceled", err)
 				}
 				if _, err := l.Get(cancelled, employee, "e", Now()); !errors.Is(err, context.Canceled) {
@@ -808,14 +802,14 @@ func TestWriteValidation(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestTransactionTime(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a clock frozen at a single instant", func(t *testing.T) {
 		l, store, _ := newTestLog(t)
 
 		var results []Result
-		for i := 0; i < 5; i++ {
-			results = append(results, mustPut(t, l, "e", fmt.Sprintf("v%d", i), t1, time.Time{}))
+		for i := range 5 {
+			results = append(results, mustPut(t, l, "e", fmt.Sprintf("v%d", i), t1(), time.Time{}))
 		}
 
 		t.Run("when several writes land in the same nanosecond", func(t *testing.T) {
@@ -839,7 +833,7 @@ func TestTransactionTime(t *testing.T) {
 			})
 			t.Run("then each intermediate belief is separately observable", func(t *testing.T) {
 				for i, res := range results {
-					rec, err := l.Get(ctx, employee, "e", As{ValidAt: t1, TxAt: res.TxAt})
+					rec, err := l.Get(ctx, employee, "e", As{ValidAt: t1(), TxAt: res.TxAt})
 					if err != nil {
 						t.Fatalf("Get at tx %s failed: %v", res.TxAt, err)
 					}
@@ -852,7 +846,7 @@ func TestTransactionTime(t *testing.T) {
 				// ValidAt is pinned because the frozen clock sits before the
 				// records' valid start; TxAt is left to default, which is what
 				// this assertion is about.
-				rec, err := l.Get(ctx, employee, "e", As{ValidAt: t1})
+				rec, err := l.Get(ctx, employee, "e", As{ValidAt: t1()})
 				if err != nil {
 					t.Fatalf("Get(now) failed: %v", err)
 				}
@@ -865,10 +859,10 @@ func TestTransactionTime(t *testing.T) {
 
 	t.Run("given a clock that goes backwards", func(t *testing.T) {
 		l, store, clock := newTestLog(t)
-		clock.Set(t3)
-		first := mustPut(t, l, "e", "v1", t1, time.Time{})
-		clock.Set(t0) // the clock jumps back a quarter
-		second := mustPut(t, l, "e", "v2", t1, time.Time{})
+		clock.Set(t3())
+		first := mustPut(t, l, "e", "v1", t1(), time.Time{})
+		clock.Set(t0()) // the clock jumps back a quarter
+		second := mustPut(t, l, "e", "v2", t1(), time.Time{})
 
 		t.Run("when the second write is made", func(t *testing.T) {
 			t.Run("then transaction time still moves forward", func(t *testing.T) {
@@ -886,7 +880,7 @@ func TestTransactionTime(t *testing.T) {
 	t.Run("given a write with times in a non-UTC zone", func(t *testing.T) {
 		l, _, _ := newTestLog(t)
 		zone := time.FixedZone("test", -7*3600)
-		res := mustPut(t, l, "e", "v", t1.In(zone), t3.In(zone))
+		res := mustPut(t, l, "e", "v", t1().In(zone), t3().In(zone))
 
 		t.Run("when the record is read back", func(t *testing.T) {
 			t.Run("then all four timestamps are stored in UTC", func(t *testing.T) {
@@ -898,7 +892,7 @@ func TestTransactionTime(t *testing.T) {
 				}
 			})
 			t.Run("then the instants are unchanged", func(t *testing.T) {
-				if !res.Record.ValidFrom.Equal(t1) || !res.Record.ValidTo.Equal(t3) {
+				if !res.Record.ValidFrom.Equal(t1()) || !res.Record.ValidTo.Equal(t3()) {
 					t.Fatalf("normalising to UTC changed the instants: %s", res.Record.Valid())
 				}
 			})
@@ -909,7 +903,7 @@ func TestTransactionTime(t *testing.T) {
 		l := NewLog(NewMemStore())
 		t.Run("when a write is made", func(t *testing.T) {
 			before := time.Now().UTC()
-			res, err := l.Put(ctx, employee, "e", []byte("x"), t0, t1, alice)
+			res, err := l.Put(ctx, employee, "e", []byte("x"), t0(), t1(), alice())
 			if err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
@@ -942,27 +936,27 @@ func TestTransactionTime(t *testing.T) {
 
 func TestFixedClock(t *testing.T) {
 	t.Run("given a fixed clock", func(t *testing.T) {
-		c := NewFixedClock(t1)
+		c := NewFixedClock(t1())
 		t.Run("when it is read", func(t *testing.T) {
 			t.Run("then it reports its instant", func(t *testing.T) {
-				if !c.Now().Equal(t1) {
-					t.Fatalf("Now() = %s; want %s", c.Now(), t1)
+				if !c.Now().Equal(t1()) {
+					t.Fatalf("Now() = %s; want %s", c.Now(), t1())
 				}
 			})
 		})
 		t.Run("when it is advanced", func(t *testing.T) {
 			t.Run("then it reports the later instant", func(t *testing.T) {
 				got := c.Advance(24 * time.Hour)
-				if !got.Equal(t1.Add(24*time.Hour)) || !c.Now().Equal(got) {
-					t.Fatalf("Advance = %s; want %s", got, t1.Add(24*time.Hour))
+				if !got.Equal(t1().Add(24*time.Hour)) || !c.Now().Equal(got) {
+					t.Fatalf("Advance = %s; want %s", got, t1().Add(24*time.Hour))
 				}
 			})
 		})
 		t.Run("when it is set", func(t *testing.T) {
 			t.Run("then it reports the new instant", func(t *testing.T) {
-				c.Set(t4)
-				if !c.Now().Equal(t4) {
-					t.Fatalf("Now() = %s; want %s", c.Now(), t4)
+				c.Set(t4())
+				if !c.Now().Equal(t4()) {
+					t.Fatalf("Now() = %s; want %s", c.Now(), t4())
 				}
 			})
 		})
@@ -971,9 +965,9 @@ func TestFixedClock(t *testing.T) {
 	t.Run("given a ClockFunc", func(t *testing.T) {
 		t.Run("when it is used as a Clock", func(t *testing.T) {
 			t.Run("then it reports what the function returns", func(t *testing.T) {
-				var c Clock = ClockFunc(func() time.Time { return t2 })
-				if !c.Now().Equal(t2) {
-					t.Fatalf("Now() = %s; want %s", c.Now(), t2)
+				var c Clock = ClockFunc(t2)
+				if !c.Now().Equal(t2()) {
+					t.Fatalf("Now() = %s; want %s", c.Now(), t2())
 				}
 			})
 		})
@@ -985,16 +979,16 @@ func TestFixedClock(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGet(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an entity with an unbounded current record", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
-		clock.Set(t1)
-		mustPut(t, l, "e", "v1", t1, time.Time{})
+		clock.Set(t1())
+		mustPut(t, l, "e", "v1", t1(), time.Time{})
 
 		t.Run("when read at an instant inside the interval", func(t *testing.T) {
 			t.Run("then the record is returned", func(t *testing.T) {
-				rec, err := l.Get(ctx, employee, "e", As{ValidAt: t5})
+				rec, err := l.Get(ctx, employee, "e", As{ValidAt: t5()})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
 				}
@@ -1003,7 +997,7 @@ func TestGet(t *testing.T) {
 				}
 			})
 			t.Run("then an unbounded end really is unbounded", func(t *testing.T) {
-				far := t5.AddDate(500, 0, 0)
+				far := t5().AddDate(500, 0, 0)
 				if _, err := l.Get(ctx, employee, "e", As{ValidAt: far}); err != nil {
 					t.Fatalf("Get far in the future failed: %v — a zero ValidTo must mean unbounded", err)
 				}
@@ -1012,7 +1006,7 @@ func TestGet(t *testing.T) {
 
 		t.Run("when read before the interval began", func(t *testing.T) {
 			t.Run("then it reports not found", func(t *testing.T) {
-				_, err := l.Get(ctx, employee, "e", As{ValidAt: t0})
+				_, err := l.Get(ctx, employee, "e", As{ValidAt: t0()})
 				if !errors.Is(err, ErrNotFound) {
 					t.Fatalf("Get before the record = %v; want ErrNotFound", err)
 				}
@@ -1028,7 +1022,7 @@ func TestGet(t *testing.T) {
 
 		t.Run("when read before it was written on the transaction axis", func(t *testing.T) {
 			t.Run("then it reports not found, because we did not know yet", func(t *testing.T) {
-				_, err := l.Get(ctx, employee, "e", As{ValidAt: t5, TxAt: t0})
+				_, err := l.Get(ctx, employee, "e", As{ValidAt: t5(), TxAt: t0()})
 				if !errors.Is(err, ErrNotFound) {
 					t.Fatalf("Get before the write = %v; want ErrNotFound", err)
 				}
@@ -1047,7 +1041,7 @@ func TestGet(t *testing.T) {
 
 	t.Run("given a record with an unbounded valid start", func(t *testing.T) {
 		l, _, _ := newTestLog(t)
-		if _, err := l.PutInterval(ctx, employee, "e", []byte("always"), Until(t3), alice); err != nil {
+		if _, err := l.PutInterval(ctx, employee, "e", []byte("always"), Until(t3()), alice()); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 		t.Run("when read at an arbitrarily early instant", func(t *testing.T) {
@@ -1065,8 +1059,8 @@ func TestGet(t *testing.T) {
 
 	t.Run("given a record returned to the caller", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
-		clock.Set(t2)
-		mustPut(t, l, "e", `{"v":1}`, t1, time.Time{})
+		clock.Set(t2())
+		mustPut(t, l, "e", `{"v":1}`, t1(), time.Time{})
 
 		t.Run("when the caller mutates it", func(t *testing.T) {
 			rec, err := l.Get(ctx, employee, "e", Now())
@@ -1090,10 +1084,10 @@ func TestGet(t *testing.T) {
 
 	t.Run("given data the caller still holds a reference to", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
-		clock.Set(t2)
+		clock.Set(t2())
 		data := []byte(`{"v":1}`)
 		meta := map[string]string{"k": "v"}
-		if _, err := l.Put(ctx, employee, "e", data, t1, time.Time{}, alice, WithMeta(meta)); err != nil {
+		if _, err := l.Put(ctx, employee, "e", data, t1(), time.Time{}, alice(), WithMeta(meta)); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 
@@ -1118,15 +1112,15 @@ func TestGet(t *testing.T) {
 }
 
 func TestTimeline(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an entity whose timeline was retiled by a correction", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
 
-		clock.Set(t1)
-		before := mustPut(t, l, "e", "v1", t1, time.Time{}).TxAt
-		clock.Set(t4)
-		after := mustCorrect(t, l, "e", "v2", t2, t3).TxAt
+		clock.Set(t1())
+		before := mustPut(t, l, "e", "v1", t1(), time.Time{}).TxAt
+		clock.Set(t4())
+		after := mustCorrect(t, l, "e", "v2", t2(), t3()).TxAt
 
 		t.Run("when read at the earlier belief instant", func(t *testing.T) {
 			recs, err := l.Timeline(ctx, employee, "e", As{TxAt: before})
@@ -1180,7 +1174,7 @@ func TestTimeline(t *testing.T) {
 
 		t.Run("when a valid instant is also supplied", func(t *testing.T) {
 			t.Run("then it is ignored rather than narrowing the result", func(t *testing.T) {
-				recs, err := l.Timeline(ctx, employee, "e", As{ValidAt: t2, TxAt: after})
+				recs, err := l.Timeline(ctx, employee, "e", As{ValidAt: t2(), TxAt: after})
 				if err != nil {
 					t.Fatalf("Timeline failed: %v", err)
 				}
@@ -1205,16 +1199,16 @@ func TestTimeline(t *testing.T) {
 }
 
 func TestHistory(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given an entity with several versions and actors", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
-		clock.Set(t1)
-		mustPut(t, l, "e", "v1", t1, time.Time{})
-		clock.Set(t2)
-		mustCorrect(t, l, "e", "v2", t1, time.Time{})
-		clock.Set(t3)
-		mustPut(t, l, "e", "v3", t3, time.Time{})
+		clock.Set(t1())
+		mustPut(t, l, "e", "v1", t1(), time.Time{})
+		clock.Set(t2())
+		mustCorrect(t, l, "e", "v2", t1(), time.Time{})
+		clock.Set(t3())
+		mustPut(t, l, "e", "v3", t3(), time.Time{})
 
 		t.Run("when the full history is read", func(t *testing.T) {
 			recs, err := l.History(ctx, employee, "e")
@@ -1251,7 +1245,7 @@ func TestHistory(t *testing.T) {
 
 		t.Run("when filtered by actor", func(t *testing.T) {
 			t.Run("then only that actor's writes are returned", func(t *testing.T) {
-				recs, err := l.History(ctx, employee, "e", ByActor(bob.ID))
+				recs, err := l.History(ctx, employee, "e", ByActor(bob().ID))
 				if err != nil {
 					t.Fatalf("History failed: %v", err)
 				}
@@ -1259,7 +1253,7 @@ func TestHistory(t *testing.T) {
 					t.Fatal("filtering by actor returned nothing")
 				}
 				for _, r := range recs {
-					if r.Actor.ID != bob.ID {
+					if r.Actor.ID != bob().ID {
 						t.Fatalf("record attributed to %s leaked past the actor filter", r.Actor.ID)
 					}
 				}
@@ -1268,12 +1262,12 @@ func TestHistory(t *testing.T) {
 
 		t.Run("when filtered by valid range", func(t *testing.T) {
 			t.Run("then only overlapping records are returned", func(t *testing.T) {
-				recs, err := l.History(ctx, employee, "e", InValidRange(Between(t4, t5)))
+				recs, err := l.History(ctx, employee, "e", InValidRange(Between(t4(), t5())))
 				if err != nil {
 					t.Fatalf("History failed: %v", err)
 				}
 				for _, r := range recs {
-					if !r.Valid().Overlaps(Between(t4, t5)) {
+					if !r.Valid().Overlaps(Between(t4(), t5())) {
 						t.Fatalf("record %s (%s) does not overlap the filter", r.ID, r.Valid())
 					}
 				}
@@ -1282,12 +1276,12 @@ func TestHistory(t *testing.T) {
 
 		t.Run("when filtered by transaction range", func(t *testing.T) {
 			t.Run("then only beliefs held in that window are returned", func(t *testing.T) {
-				recs, err := l.History(ctx, employee, "e", InTxRange(Between(t1, t2)))
+				recs, err := l.History(ctx, employee, "e", InTxRange(Between(t1(), t2())))
 				if err != nil {
 					t.Fatalf("History failed: %v", err)
 				}
 				for _, r := range recs {
-					if !r.Tx().Overlaps(Between(t1, t2)) {
+					if !r.Tx().Overlaps(Between(t1(), t2())) {
 						t.Fatalf("record %s (tx %s) does not overlap the filter", r.ID, r.Tx())
 					}
 				}
@@ -1354,7 +1348,7 @@ func TestHistory(t *testing.T) {
 
 func TestConcurrentWrites(t *testing.T) {
 	t.Run("given many goroutines writing and reading the same log", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		store := NewMemStore()
 		l := NewLog(store)
 
@@ -1363,16 +1357,14 @@ func TestConcurrentWrites(t *testing.T) {
 		var wg sync.WaitGroup
 		errCh := make(chan error, writers*perWriter)
 
-		for w := 0; w < writers; w++ {
-			wg.Add(1)
-			go func(w int) {
-				defer wg.Done()
-				for i := 0; i < perWriter; i++ {
+		for w := range writers {
+			wg.Go(func() {
+				for i := range perWriter {
 					id := fmt.Sprintf("e-%d", i%entities)
-					from := t0.AddDate(0, 0, (w*perWriter+i)%90)
+					from := t0().AddDate(0, 0, (w*perWriter+i)%90)
 					to := from.AddDate(0, 0, 1+((w+i)%30))
 					_, err := l.Put(ctx, employee, id,
-						[]byte(fmt.Sprintf(`{"w":%d,"i":%d}`, w, i)),
+						fmt.Appendf(nil, `{"w":%d,"i":%d}`, w, i),
 						from, to,
 						Actor{ID: fmt.Sprintf("w-%d", w)})
 					if err != nil {
@@ -1380,16 +1372,14 @@ func TestConcurrentWrites(t *testing.T) {
 						return
 					}
 				}
-			}(w)
+			})
 		}
 
 		// Concurrent readers, so that the race detector sees reads racing
 		// writes rather than only writes racing writes.
-		for r := 0; r < 4; r++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := 0; i < perWriter; i++ {
+		for range 4 {
+			wg.Go(func() {
+				for i := range perWriter {
 					id := fmt.Sprintf("e-%d", i%entities)
 					if _, err := l.History(ctx, employee, id, CurrentOnly()); err != nil {
 						errCh <- err
@@ -1404,7 +1394,7 @@ func TestConcurrentWrites(t *testing.T) {
 						return
 					}
 				}
-			}()
+			})
 		}
 
 		wg.Wait()

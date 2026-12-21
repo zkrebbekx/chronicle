@@ -1,7 +1,6 @@
 package chronicle
 
 import (
-	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -22,14 +21,15 @@ func seedRecords(t *testing.T, store *MemStore, recs []Record) {
 	// which some fixtures rely on for their IDs.
 	var order []time.Time
 	groups := make(map[time.Time][]Record)
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		if _, seen := groups[r.TxFrom]; !seen {
 			order = append(order, r.TxFrom)
 		}
-		groups[r.TxFrom] = append(groups[r.TxFrom], r)
+		groups[r.TxFrom] = append(groups[r.TxFrom], *r)
 	}
 	for _, tx := range order {
-		if _, err := store.Apply(context.Background(), ApplyRequest{TxAt: tx, Plan: StaticWrite(Write{Insert: groups[tx]})}); err != nil {
+		if _, err := store.Apply(t.Context(), ApplyRequest{TxAt: tx, Plan: StaticWrite(Write{Insert: groups[tx]})}); err != nil {
 			t.Fatalf("seeding the store failed: %v", err)
 		}
 	}
@@ -39,7 +39,7 @@ func seedRecords(t *testing.T, store *MemStore, recs []Record) {
 // asserting that no page exceeds the limit.
 func drainPages(t *testing.T, l *Log, q Query) []Record {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	var all []Record
 	seen := map[RecordID]bool{}
 	cursor := NoCursor
@@ -57,12 +57,13 @@ func drainPages(t *testing.T, l *Log, q Query) []Record {
 		if q.Limit > 0 && len(recs) > q.Limit {
 			t.Fatalf("page %d returned %d records; limit was %d", page, len(recs), q.Limit)
 		}
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			if seen[r.ID] {
 				t.Fatalf("record %s returned on more than one page", r.ID)
 			}
 			seen[r.ID] = true
-			all = append(all, r)
+			all = append(all, *r)
 		}
 		if next.IsZero() {
 			if len(recs) == 0 && page == 0 {
@@ -78,14 +79,14 @@ func drainPages(t *testing.T, l *Log, q Query) []Record {
 }
 
 func TestPagination(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a log with many records", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
 		const n = 37
-		for i := 0; i < n; i++ {
+		for i := range n {
 			clock.Advance(time.Hour)
-			from := t1.AddDate(0, 0, i*2)
+			from := t1().AddDate(0, 0, i*2)
 			mustPut(t, l, fmt.Sprintf("e-%d", i), fmt.Sprintf("v%d", i), from, from.AddDate(0, 0, 1))
 		}
 
@@ -151,16 +152,16 @@ func TestPagination(t *testing.T) {
 
 		const n = 25
 		recs := make([]Record, 0, n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			recs = append(recs, Record{
 				ID:        RecordID(fmt.Sprintf("tie-%03d", i)),
 				Kind:      employee,
 				EntityID:  "shared",
-				Data:      []byte(fmt.Sprintf(`{"i":%d}`, i)),
-				ValidFrom: t1,
-				ValidTo:   t3,
-				TxFrom:    t2,
-				Actor:     alice,
+				Data:      fmt.Appendf(nil, `{"i":%d}`, i),
+				ValidFrom: t1(),
+				ValidTo:   t3(),
+				TxFrom:    t2(),
+				Actor:     alice(),
 			})
 		}
 		seedRecords(t, store, recs)
@@ -196,9 +197,9 @@ func TestPagination(t *testing.T) {
 		store := NewMemStore()
 		l := NewLog(store)
 		recs := []Record{
-			{ID: "a", Kind: employee, EntityID: "e", TxFrom: t1, ValidTo: t2, Actor: alice},
-			{ID: "b", Kind: employee, EntityID: "e", TxFrom: t1, ValidFrom: t2, ValidTo: t3, Actor: alice},
-			{ID: "c", Kind: employee, EntityID: "e", TxFrom: t1, ValidFrom: t3, Actor: alice},
+			{ID: "a", Kind: employee, EntityID: "e", TxFrom: t1(), ValidTo: t2(), Actor: alice()},
+			{ID: "b", Kind: employee, EntityID: "e", TxFrom: t1(), ValidFrom: t2(), ValidTo: t3(), Actor: alice()},
+			{ID: "c", Kind: employee, EntityID: "e", TxFrom: t1(), ValidFrom: t3(), Actor: alice()},
 		}
 		seedRecords(t, store, recs)
 
@@ -219,9 +220,9 @@ func TestPagination(t *testing.T) {
 
 	t.Run("given a cursor from a previous page", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			clock.Advance(time.Hour)
-			mustPut(t, l, fmt.Sprintf("e-%d", i), "v", t1, t3)
+			mustPut(t, l, fmt.Sprintf("e-%d", i), "v", t1(), t3())
 		}
 		_, cursor, err := l.Query(ctx, Query{Kind: employee, Limit: 2})
 		if err != nil {
@@ -285,7 +286,7 @@ func TestPagination(t *testing.T) {
 					t.Fatalf("decoding the cursor failed: %v", err)
 				}
 				parts := strings.Split(string(raw), "\x1f")
-				parts[1] = t5.Format(time.RFC3339Nano)
+				parts[1] = t5().Format(time.RFC3339Nano)
 				tampered := Cursor(base64.RawURLEncoding.EncodeToString([]byte(strings.Join(parts, "\x1f"))))
 				_, _, err = l.Query(ctx, Query{Kind: employee, After: tampered})
 				if !errors.Is(err, ErrInvalidCursor) {
@@ -309,10 +310,10 @@ func TestPagination(t *testing.T) {
 
 	t.Run("given a cursor round trip", func(t *testing.T) {
 		cases := []Record{
-			{ID: "plain", TxFrom: t1, ValidFrom: t2},
-			{ID: "unbounded valid start", TxFrom: t1},
-			{ID: "sub-second precision", TxFrom: t1.Add(123456789 * time.Nanosecond), ValidFrom: t2.Add(987654321 * time.Nanosecond)},
-			{ID: "id with punctuation -_.", TxFrom: t1, ValidFrom: t2},
+			{ID: "plain", TxFrom: t1(), ValidFrom: t2()},
+			{ID: "unbounded valid start", TxFrom: t1()},
+			{ID: "sub-second precision", TxFrom: t1().Add(123456789 * time.Nanosecond), ValidFrom: t2().Add(987654321 * time.Nanosecond)},
+			{ID: "id with punctuation -_.", TxFrom: t1(), ValidFrom: t2()},
 		}
 		for _, rec := range cases {
 			t.Run("when the record is "+string(rec.ID), func(t *testing.T) {
@@ -336,7 +337,7 @@ func TestPagination(t *testing.T) {
 		t.Run("when it is used as a starting point", func(t *testing.T) {
 			t.Run("then it means the beginning rather than an error", func(t *testing.T) {
 				l, _, _ := newTestLog(t)
-				mustPut(t, l, "e", "v", t1, t3)
+				mustPut(t, l, "e", "v", t1(), t3())
 				recs, _, err := l.Query(ctx, Query{Kind: employee, After: NoCursor})
 				if err != nil {
 					t.Fatalf("Query with NoCursor = %v; want no error", err)

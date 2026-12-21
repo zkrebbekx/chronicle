@@ -1,10 +1,10 @@
 package chronicle
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -31,7 +31,7 @@ func render(v any) string {
 }
 
 func TestDiff(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given two states of an entity", func(t *testing.T) {
 		cases := []struct {
@@ -192,14 +192,14 @@ func TestDiff(t *testing.T) {
 		for _, tc := range cases {
 			t.Run("when "+tc.name, func(t *testing.T) {
 				l, _, clock := newTestLog(t)
-				clock.Set(t1)
-				first := mustPut(t, l, "e", tc.from, t1, time.Time{})
-				clock.Set(t3)
-				second := mustCorrect(t, l, "e", tc.to, t1, time.Time{})
+				clock.Set(t1())
+				first := mustPut(t, l, "e", tc.from, t1(), time.Time{})
+				clock.Set(t3())
+				second := mustCorrect(t, l, "e", tc.to, t1(), time.Time{})
 
 				d, err := l.Diff(ctx, employee, "e",
-					As{ValidAt: t1, TxAt: first.TxAt},
-					As{ValidAt: t1, TxAt: second.TxAt})
+					As{ValidAt: t1(), TxAt: first.TxAt},
+					As{ValidAt: t1(), TxAt: second.TxAt})
 				if err != nil {
 					t.Fatalf("Diff failed: %v", err)
 				}
@@ -215,7 +215,7 @@ func TestDiff(t *testing.T) {
 
 				t.Run("then exactly the expected field changes are reported", func(t *testing.T) {
 					got := changeSet(d)
-					if !equalStrings(got, tc.want) {
+					if !slices.Equal(got, tc.want) {
 						t.Fatalf("changes:\n got %v\nwant %v", got, tc.want)
 					}
 				})
@@ -253,12 +253,12 @@ func TestDiff(t *testing.T) {
 
 	t.Run("given an entity that did not exist at the earlier point", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
-		clock.Set(t1)
+		clock.Set(t1())
 		before := clock.Now()
-		clock.Set(t2)
-		created := mustPut(t, l, "e", `{"a":1,"b":2}`, t1, time.Time{})
+		clock.Set(t2())
+		created := mustPut(t, l, "e", `{"a":1,"b":2}`, t1(), time.Time{})
 
-		d, err := l.Diff(ctx, employee, "e", As{ValidAt: t1, TxAt: before}, As{ValidAt: t1, TxAt: created.TxAt})
+		d, err := l.Diff(ctx, employee, "e", As{ValidAt: t1(), TxAt: before}, As{ValidAt: t1(), TxAt: created.TxAt})
 		if err != nil {
 			t.Fatalf("Diff failed: %v", err)
 		}
@@ -266,7 +266,7 @@ func TestDiff(t *testing.T) {
 		t.Run("when diffed against its creation", func(t *testing.T) {
 			t.Run("then every field is reported as added", func(t *testing.T) {
 				want := []string{`added /a: <nil> -> 1`, `added /b: <nil> -> 2`}
-				if got := changeSet(d); !equalStrings(got, want) {
+				if got := changeSet(d); !slices.Equal(got, want) {
 					t.Fatalf("changes:\n got %v\nwant %v", got, want)
 				}
 			})
@@ -282,12 +282,12 @@ func TestDiff(t *testing.T) {
 
 		t.Run("when diffed in the other direction", func(t *testing.T) {
 			t.Run("then every field is reported as removed", func(t *testing.T) {
-				rev, err := l.Diff(ctx, employee, "e", As{ValidAt: t1, TxAt: created.TxAt}, As{ValidAt: t1, TxAt: before})
+				rev, err := l.Diff(ctx, employee, "e", As{ValidAt: t1(), TxAt: created.TxAt}, As{ValidAt: t1(), TxAt: before})
 				if err != nil {
 					t.Fatalf("Diff failed: %v", err)
 				}
 				want := []string{`removed /a: 1 -> <nil>`, `removed /b: 2 -> <nil>`}
-				if got := changeSet(rev); !equalStrings(got, want) {
+				if got := changeSet(rev); !slices.Equal(got, want) {
 					t.Fatalf("changes:\n got %v\nwant %v", got, want)
 				}
 			})
@@ -298,7 +298,7 @@ func TestDiff(t *testing.T) {
 		l, _, _ := newTestLog(t)
 		t.Run("when the two points are diffed", func(t *testing.T) {
 			t.Run("then it reports not found rather than an empty diff", func(t *testing.T) {
-				_, err := l.Diff(ctx, employee, "nobody", As{ValidAt: t1}, As{ValidAt: t2})
+				_, err := l.Diff(ctx, employee, "nobody", As{ValidAt: t1()}, As{ValidAt: t2()})
 				if !errors.Is(err, ErrNotFound) {
 					t.Fatalf("Diff of a nonexistent entity = %v; want ErrNotFound", err)
 				}
@@ -308,13 +308,13 @@ func TestDiff(t *testing.T) {
 
 	t.Run("given a record whose data the codec cannot decode", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
-		clock.Set(t1)
-		first := mustPut(t, l, "e", `{"a":1}`, t1, time.Time{})
-		clock.Set(t2)
-		second := mustPut(t, l, "e", `this is not json`, t1, time.Time{})
+		clock.Set(t1())
+		first := mustPut(t, l, "e", `{"a":1}`, t1(), time.Time{})
+		clock.Set(t2())
+		second := mustPut(t, l, "e", `this is not json`, t1(), time.Time{})
 
 		t.Run("when the two points are diffed", func(t *testing.T) {
-			_, err := l.Diff(ctx, employee, "e", As{ValidAt: t1, TxAt: first.TxAt}, As{ValidAt: t1, TxAt: second.TxAt})
+			_, err := l.Diff(ctx, employee, "e", As{ValidAt: t1(), TxAt: first.TxAt}, As{ValidAt: t1(), TxAt: second.TxAt})
 
 			t.Run("then it reports a codec error rather than an empty diff", func(t *testing.T) {
 				if !errors.Is(err, ErrCodec) {
@@ -338,7 +338,7 @@ func TestDiff(t *testing.T) {
 
 		t.Run("when the undecodable record is on the earlier side", func(t *testing.T) {
 			t.Run("then it still reports a codec error", func(t *testing.T) {
-				_, err := l.Diff(ctx, employee, "e", As{ValidAt: t1, TxAt: second.TxAt}, As{ValidAt: t1, TxAt: first.TxAt})
+				_, err := l.Diff(ctx, employee, "e", As{ValidAt: t1(), TxAt: second.TxAt}, As{ValidAt: t1(), TxAt: first.TxAt})
 				if !errors.Is(err, ErrCodec) {
 					t.Fatalf("Diff = %v; want ErrCodec", err)
 				}
@@ -348,23 +348,23 @@ func TestDiff(t *testing.T) {
 
 	t.Run("given a diff across the valid axis at one belief instant", func(t *testing.T) {
 		l, _, clock := newTestLog(t)
-		clock.Set(t0)
-		mustPut(t, l, "e", `{"salary":50000}`, t1, t3)
-		mustPut(t, l, "e", `{"salary":60000}`, t3, time.Time{})
+		clock.Set(t0())
+		mustPut(t, l, "e", `{"salary":50000}`, t1(), t3())
+		mustPut(t, l, "e", `{"salary":60000}`, t3(), time.Time{})
 
 		t.Run("when two valid instants are compared", func(t *testing.T) {
 			t.Run("then it reports what actually happened to the entity", func(t *testing.T) {
-				d, err := l.Diff(ctx, employee, "e", As{ValidAt: t2}, As{ValidAt: t4})
+				d, err := l.Diff(ctx, employee, "e", As{ValidAt: t2()}, As{ValidAt: t4()})
 				if err != nil {
 					t.Fatalf("Diff failed: %v", err)
 				}
 				want := []string{`modified /salary: 50000 -> 60000`}
-				if got := changeSet(d); !equalStrings(got, want) {
+				if got := changeSet(d); !slices.Equal(got, want) {
 					t.Fatalf("changes:\n got %v\nwant %v", got, want)
 				}
 			})
 			t.Run("then the resolved points are reported back", func(t *testing.T) {
-				d, err := l.Diff(ctx, employee, "e", As{ValidAt: t2}, As{ValidAt: t4})
+				d, err := l.Diff(ctx, employee, "e", As{ValidAt: t2()}, As{ValidAt: t4()})
 				if err != nil {
 					t.Fatalf("Diff failed: %v", err)
 				}
@@ -378,12 +378,12 @@ func TestDiff(t *testing.T) {
 	t.Run("given a log with no codec", func(t *testing.T) {
 		l := NewLog(NewMemStore())
 		l.codec = nil
-		if _, err := l.Put(ctx, employee, "e", []byte(`{"a":1}`), t1, time.Time{}, alice); err != nil {
+		if _, err := l.Put(ctx, employee, "e", []byte(`{"a":1}`), t1(), time.Time{}, alice()); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
 		t.Run("when a diff is attempted", func(t *testing.T) {
 			t.Run("then it reports a codec error", func(t *testing.T) {
-				_, err := l.Diff(ctx, employee, "e", As{ValidAt: t1, TxAt: t1}, As{ValidAt: t1})
+				_, err := l.Diff(ctx, employee, "e", As{ValidAt: t1(), TxAt: t1()}, As{ValidAt: t1()})
 				if !errors.Is(err, ErrCodec) {
 					t.Fatalf("Diff with no codec = %v; want ErrCodec", err)
 				}

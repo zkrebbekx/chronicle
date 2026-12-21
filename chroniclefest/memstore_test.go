@@ -11,7 +11,9 @@ import (
 // implementation. It is what keeps the suite honest: a contract the reference
 // store itself fails is a bug in the contract.
 func TestMemStore(t *testing.T) {
-	chroniclefest.Run(t, memStore)
+	t.Run("given the reference MemStore", func(t *testing.T) {
+		chroniclefest.Run(t, memStore)
+	})
 }
 
 func memStore(t chroniclefest.T) chronicle.Store {
@@ -23,14 +25,18 @@ func memStore(t chroniclefest.T) chronicle.Store {
 // TestMemStoreCompliance runs the deletion and legal-hold conformance suite
 // against the reference implementation.
 func TestMemStoreCompliance(t *testing.T) {
-	chroniclefest.RunCompliance(t, memStore)
+	t.Run("given the reference MemStore with deletion and legal holds", func(t *testing.T) {
+		chroniclefest.RunCompliance(t, memStore)
+	})
 }
 
 // TestMemKeyring runs the keyring conformance suite against the in-memory
 // keyring.
 func TestMemKeyring(t *testing.T) {
-	chroniclefest.RunKeyring(t, func(chroniclefest.T) chronicle.Keyring {
-		return chronicle.NewMemKeyring()
+	t.Run("given the in-memory keyring", func(t *testing.T) {
+		chroniclefest.RunKeyring(t, func(chroniclefest.T) chronicle.Keyring {
+			return chronicle.NewMemKeyring()
+		})
 	})
 }
 

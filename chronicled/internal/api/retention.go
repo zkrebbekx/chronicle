@@ -50,7 +50,7 @@ func (s *Server) handleSweep(w http.ResponseWriter, r *http.Request) {
 	// The cutoff clock is this process's, compared against transaction
 	// instants the store assigned. Retention periods dwarf clock skew in
 	// practice; see retain.Execute's note.
-	now := time.Now().UTC()
+	now := s.clock.Now().UTC()
 	var (
 		report retain.Report
 		err    error

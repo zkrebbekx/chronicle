@@ -13,11 +13,18 @@ import (
 // writeJSON renders one response. Every body chronicled produces goes through
 // here, so the Content-Type and the encoding cannot drift between handlers.
 func writeJSON(w http.ResponseWriter, status int, body any) {
+	// The body is encoded before the status line is written, so a value that
+	// cannot be encoded becomes a 500 rather than a success with a broken
+	// body. A write error means a broken connection, which has no useful
+	// recovery.
+	buf, err := json.Marshal(body)
+	if err != nil {
+		status = http.StatusInternalServerError
+		buf, _ = json.Marshal(errorBody{Error: msgInternal, Code: codeInternal}) //nolint:errchkjson // errorBody holds only strings here.
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	// Encoding a value built from our own DTOs cannot fail except for a
-	// broken connection, which has no useful recovery.
-	_ = json.NewEncoder(w).Encode(body)
+	_, _ = w.Write(append(buf, '\n'))
 }
 
 type ctxKey int
@@ -82,7 +89,7 @@ func (s *Server) requirePrincipal(w http.ResponseWriter, r *http.Request) (*auth
 	}
 	s.logger.Error("write reached a handler with no authenticated principal",
 		"method", r.Method, "path", r.URL.Path)
-	writeJSON(w, http.StatusInternalServerError, errorBody{Error: "internal error", Code: "internal"})
+	writeJSON(w, http.StatusInternalServerError, errorBody{Error: msgInternal, Code: codeInternal})
 	return nil, false
 }
 
@@ -135,6 +142,7 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 // statusRecorder captures the response status for the request log.
 type statusRecorder struct {
 	http.ResponseWriter
+
 	status int
 }
 
@@ -169,8 +177,8 @@ func (s *Server) recovering(next http.Handler) http.Handler {
 				// the response has not started.
 				if rec, ok := w.(*statusRecorder); !ok || rec.status == 0 {
 					writeJSON(w, http.StatusInternalServerError, errorBody{
-						Error: "internal error",
-						Code:  "internal",
+						Error: msgInternal,
+						Code:  codeInternal,
 					})
 				}
 			}
@@ -190,6 +198,9 @@ func (s *Server) recovering(next http.Handler) http.Handler {
 // the loggable identity.
 func (s *Server) logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The duration is only for the log line, and it needs the monotonic
+		// wall clock, not the injected one.
+		// ast-grep-ignore: no-time-now-in-library
 		start := time.Now()
 		holder := &principalHolder{}
 		r = r.WithContext(context.WithValue(r.Context(), principalCtxKey, holder))
@@ -206,6 +217,7 @@ func (s *Server) logging(next http.Handler) http.Handler {
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,
+			// ast-grep-ignore: no-time-now-in-library
 			"duration_ms", time.Since(start).Milliseconds(),
 			"actor", actorID,
 		)
@@ -219,6 +231,7 @@ func (s *Server) logging(next http.Handler) http.Handler {
 // Content-Type before writing, which is the discriminator.
 type muxErrorWriter struct {
 	http.ResponseWriter
+
 	wroteHeader bool
 	intercepted bool
 }
@@ -240,9 +253,7 @@ func (w *muxErrorWriter) WriteHeader(code int) {
 		// The mux has already set the Allow header; keep it.
 		body = errorBody{Error: "method not allowed for this endpoint", Code: "method_not_allowed"}
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.ResponseWriter.WriteHeader(code)
-	_ = json.NewEncoder(w.ResponseWriter).Encode(body)
+	writeJSON(w.ResponseWriter, code, body)
 }
 
 func (w *muxErrorWriter) Write(b []byte) (int, error) {

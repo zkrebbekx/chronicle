@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zkrebbekx/chronicle"
+
 	"github.com/zkrebbekx/chronicle/pgstore"
 )
 
@@ -29,7 +30,7 @@ func TestConcurrentWriters(t *testing.T) {
 		t.Skipf("set %s to run the Postgres integration tests", DSNEnv)
 	}
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given two independent writers racing on one entity", func(t *testing.T) {
 		store, schema := newStoreNamed(t, db)
@@ -56,15 +57,13 @@ func TestConcurrentWriters(t *testing.T) {
 			name string
 			from time.Time
 		}{
-			{logA, "A", march},
-			{logB, "B", april},
+			{logA, "A", march()},
+			{logB, "B", april()},
 		} {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := 0; i < rounds; i++ {
+			wg.Go(func() {
+				for i := range rounds {
 					_, err := w.log.Put(ctx, "employee", "contested",
-						[]byte(fmt.Sprintf(`{"w":%q,"i":%d}`, w.name, i)), w.from, july, alice)
+						fmt.Appendf(nil, `{"w":%q,"i":%d}`, w.name, i), w.from, july(), alice())
 					mu.Lock()
 					if err != nil {
 						failed = append(failed, err)
@@ -74,7 +73,7 @@ func TestConcurrentWriters(t *testing.T) {
 					}
 					mu.Unlock()
 				}
-			}()
+			})
 		}
 		wg.Wait()
 
@@ -142,7 +141,7 @@ func TestConcurrentWriters(t *testing.T) {
 		// snapshot, and the second is applied after the first has committed.
 		store := newStore(t, db)
 		l := chronicle.NewLog(store)
-		first, err := l.Put(ctx, "employee", "e1", []byte("v0"), march, july, alice)
+		first, err := l.Put(ctx, "employee", "e1", []byte("v0"), march(), july(), alice())
 		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
@@ -155,14 +154,14 @@ func TestConcurrentWriters(t *testing.T) {
 			Supersede: []chronicle.RecordID{original},
 			Insert: []chronicle.Record{{
 				ID: "plan-a", Kind: "employee", EntityID: "e1",
-				Data: []byte("A"), ValidFrom: march, ValidTo: july, Actor: alice,
+				Data: []byte("A"), ValidFrom: march(), ValidTo: july(), Actor: alice(),
 			}},
 		})}
 		planB := chronicle.ApplyRequest{Plan: chronicle.StaticWrite(chronicle.Write{
 			Supersede: []chronicle.RecordID{original},
 			Insert: []chronicle.Record{{
 				ID: "plan-b", Kind: "employee", EntityID: "e1",
-				Data: []byte("B"), ValidFrom: march, ValidTo: july, Actor: bob,
+				Data: []byte("B"), ValidFrom: march(), ValidTo: july(), Actor: bob(),
 			}},
 		})}
 
@@ -212,21 +211,20 @@ func TestConcurrentWriters(t *testing.T) {
 
 		var wg sync.WaitGroup
 		errCh := make(chan error, writers*each)
-		for w := 0; w < writers; w++ {
-			wg.Add(1)
-			go func(w int) {
-				defer wg.Done()
+		for w := range writers {
+			wg.Go(func() {
 				l := chronicle.NewLog(store)
-				for i := 0; i < each; i++ {
+				for i := range each {
 					entity := fmt.Sprintf("e%d", (w*each+i)%entities)
-					from := march.AddDate(0, i%4, 0)
-					if _, err := l.Put(ctx, "employee", entity,
-						[]byte(fmt.Sprintf(`{"w":%d,"i":%d}`, w, i)), from, from.AddDate(0, 2, 0), alice); err != nil {
+					from := march().AddDate(0, i%4, 0)
+					_, err := l.Put(ctx, "employee", entity,
+						fmt.Appendf(nil, `{"w":%d,"i":%d}`, w, i), from, from.AddDate(0, 2, 0), alice())
+					if err != nil {
 						errCh <- err
 						return
 					}
 				}
-			}(w)
+			})
 		}
 		wg.Wait()
 		close(errCh)
@@ -252,7 +250,7 @@ func TestConcurrentWriters(t *testing.T) {
 // than two interleaved ones.
 func TestDatabaseAssignedTransactionTime(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given two logs over one store, one with a clock stuck in the past", func(t *testing.T) {
 		store := newStore(t, db)
@@ -266,14 +264,14 @@ func TestDatabaseAssignedTransactionTime(t *testing.T) {
 		normal := chronicle.NewLog(store)
 
 		var results []chronicle.Result
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			l, who := stuck, "stuck"
 			if i%2 == 1 {
 				l, who = normal, "normal"
 			}
-			from := march.AddDate(0, i, 0)
-			res, err := l.Put(ctx, "employee", "e1", []byte(fmt.Sprintf(`{"by":%q,"i":%d}`, who, i)),
-				from, from.AddDate(0, 1, 0), alice)
+			from := march().AddDate(0, i, 0)
+			res, err := l.Put(ctx, "employee", "e1", fmt.Appendf(nil, `{"by":%q,"i":%d}`, who, i),
+				from, from.AddDate(0, 1, 0), alice())
 			if err != nil {
 				t.Fatalf("write %d failed: %v", i, err)
 			}
@@ -324,7 +322,7 @@ func TestDatabaseAssignedTransactionTime(t *testing.T) {
 		ahead := chronicle.NewLog(store, chronicle.WithClock(
 			chronicle.NewFixedClock(time.Now().AddDate(50, 0, 0).UTC())))
 
-		res, err := ahead.Put(ctx, "employee", "e1", []byte("v"), march, july, alice)
+		res, err := ahead.Put(ctx, "employee", "e1", []byte("v"), march(), july(), alice())
 		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
@@ -340,7 +338,7 @@ func TestDatabaseAssignedTransactionTime(t *testing.T) {
 				// The log's notion of "now" is the later of its clock and its
 				// last write, so a fast clock could otherwise leave a read
 				// looking past everything in the store.
-				if _, err := ahead.Get(ctx, "employee", "e1", chronicle.ValidAt(may)); err != nil {
+				if _, err := ahead.Get(ctx, "employee", "e1", chronicle.ValidAt(may())); err != nil {
 					t.Fatalf("Get failed: %v", err)
 				}
 			})
@@ -369,7 +367,8 @@ func assertTxOrdered(ctx context.Context, t *testing.T, store *pgstore.Store, en
 	if err != nil {
 		t.Fatalf("Query failed: %v", err)
 	}
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		if r.TxFrom.IsZero() {
 			t.Fatalf("record %s has no transaction start", r.ID)
 		}

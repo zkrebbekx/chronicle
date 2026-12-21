@@ -161,8 +161,9 @@ func chainGenesis(kind, entityID string) []byte {
 // chainNext computes the chain value of a record given its predecessor's.
 func chainNext(prev []byte, r Record) []byte {
 	h := sha256.New()
-	h.Write(prev)
-	h.Write(canonicalRecord(r))
+	// A hash.Hash Write never returns an error.
+	_, _ = h.Write(prev)
+	_, _ = h.Write(canonicalRecord(r))
 	return h.Sum(nil)
 }
 
@@ -293,7 +294,7 @@ func (e chainEntry) id() RecordID {
 	return e.tomb.RecordID
 }
 
-func (e chainEntry) sortKey() (time.Time, time.Time, RecordID) {
+func (e chainEntry) sortKey() (txFrom, validFrom time.Time, id RecordID) {
 	if e.rec != nil {
 		return e.rec.TxFrom, e.rec.ValidFrom, e.rec.ID
 	}
@@ -372,87 +373,111 @@ func (l *Log) Verify(ctx context.Context, kind, entityID string) (VerifyReport, 
 		return VerifyReport{}, err
 	}
 
-	report := VerifyReport{Kind: kind, EntityID: entityID}
-	prev := chainGenesis(kind, entityID)
-	started := false
-	diverge := func(pos int, id RecordID, reason string) {
-		report.Divergence = &Divergence{RecordID: id, Position: pos, Reason: reason}
+	w := &chainWalk{
+		report:   VerifyReport{Kind: kind, EntityID: entityID},
+		prev:     chainGenesis(kind, entityID),
+		txStarts: make(map[int64]struct{}),
 	}
-
-	// txStarts collects the transaction instants the chain vouches for, and
-	// closed the chained records whose TxTo must be found among them.
-	txStarts := make(map[int64]struct{})
-	var closed []*Record
-
 	for pos, e := range entries {
-		if e.tomb != nil {
-			hash, ok := parseChainToken(e.tomb.ChainHash)
-			if !ok {
-				diverge(pos, e.id(), "tombstone carries no usable chain hash, so the chain cannot cross the gap it stands in")
-				break
-			}
-			// A tombstone's hash is taken on trust: the content it summarised
-			// is destroyed, so only the next surviving record constrains it.
-			prev = hash
-			started = true
-			report.Tombstones++
-			txStarts[e.tomb.TxFrom.UnixNano()] = struct{}{}
-			continue
-		}
-
-		r := e.rec
-		token, chained := r.Meta[MetaChain]
-		if !chained {
-			if started {
-				diverge(pos, r.ID, "record is not covered by the chain — written or inserted outside it after the chain began")
-				break
-			}
-			report.UnchainedPrefix++
-			continue
-		}
-		stored, ok := parseChainToken(token)
-		if !ok {
-			diverge(pos, r.ID, "chain value is malformed or of an unrecognised format version")
+		if !w.step(pos, e) {
 			break
-		}
-		computed := chainNext(prev, *r)
-		if !bytes.Equal(computed, stored) {
-			diverge(pos, r.ID, "stored chain value does not match the recomputed one — the record's content, its position, or a predecessor differs from what was written")
-			break
-		}
-		prev = computed
-		started = true
-		report.ChainedRecords++
-		txStarts[r.TxFrom.UnixNano()] = struct{}{}
-		if !r.IsCurrent() {
-			closed = append(closed, r)
 		}
 	}
 
-	if !started && report.Divergence == nil {
+	if !w.started && w.report.Divergence == nil {
 		return VerifyReport{}, &ChainError{Kind: kind, EntityID: entityID, Err: ErrNoChain}
 	}
+	if w.report.Divergence == nil {
+		w.checkClosed()
+	}
+	if w.report.Divergence == nil {
+		w.report.Head = w.prev
+	}
+	return w.report, nil
+}
 
-	// TxTo is the one field the hash cannot cover, because it is written after
-	// the hash, at supersession. This pins it to the set of instants later
-	// chained writes vouch for — not to the right one among them, which is the
-	// residual, documented gap.
-	if report.Divergence == nil {
-		for _, r := range closed {
-			if _, ok := txStarts[r.TxTo.UnixNano()]; !ok || !r.TxTo.After(r.TxFrom) {
-				report.Divergence = &Divergence{
-					RecordID: r.ID,
-					Reason:   "superseded at an instant matching no later chained write — TxTo has been altered, or the write that closed it bypassed the chain",
-				}
-				break
+// chainWalk is the state of one [Log.Verify] pass over an entity's chain.
+type chainWalk struct {
+	report  VerifyReport
+	prev    []byte
+	started bool
+	// txStarts collects the transaction instants the chain vouches for, and
+	// closed the chained records whose TxTo must be found among them.
+	txStarts map[int64]struct{}
+	closed   []*Record
+}
+
+// diverge records the first divergence and returns false, so a step can
+// return its result.
+func (w *chainWalk) diverge(pos int, id RecordID, reason string) bool {
+	w.report.Divergence = &Divergence{RecordID: id, Position: pos, Reason: reason}
+	return false
+}
+
+// step folds one entry into the walk. It returns false where the chain
+// diverges.
+func (w *chainWalk) step(pos int, e chainEntry) bool {
+	if e.tomb != nil {
+		return w.tombstone(pos, e)
+	}
+	return w.record(pos, e.rec)
+}
+
+func (w *chainWalk) tombstone(pos int, e chainEntry) bool {
+	hash, ok := parseChainToken(e.tomb.ChainHash)
+	if !ok {
+		return w.diverge(pos, e.id(), "tombstone carries no usable chain hash, so the chain cannot cross the gap it stands in")
+	}
+	// A tombstone's hash is taken on trust: the content it summarised is
+	// destroyed, so only the next surviving record constrains it.
+	w.prev = hash
+	w.started = true
+	w.report.Tombstones++
+	w.txStarts[e.tomb.TxFrom.UnixNano()] = struct{}{}
+	return true
+}
+
+func (w *chainWalk) record(pos int, r *Record) bool {
+	token, chained := r.Meta[MetaChain]
+	if !chained {
+		if w.started {
+			return w.diverge(pos, r.ID, "record is not covered by the chain — written or inserted outside it after the chain began")
+		}
+		w.report.UnchainedPrefix++
+		return true
+	}
+	stored, ok := parseChainToken(token)
+	if !ok {
+		return w.diverge(pos, r.ID, "chain value is malformed or of an unrecognised format version")
+	}
+	computed := chainNext(w.prev, *r)
+	if !bytes.Equal(computed, stored) {
+		return w.diverge(pos, r.ID, "stored chain value does not match the recomputed one — the record's content, its position, or a predecessor differs from what was written")
+	}
+	w.prev = computed
+	w.started = true
+	w.report.ChainedRecords++
+	w.txStarts[r.TxFrom.UnixNano()] = struct{}{}
+	if !r.IsCurrent() {
+		w.closed = append(w.closed, r)
+	}
+	return true
+}
+
+// checkClosed pins each closed record's TxTo, the one field the hash cannot
+// cover because it is written after the hash, at supersession. It pins TxTo to
+// the set of instants later chained writes vouch for — not to the right one
+// among them, which is the residual, documented gap.
+func (w *chainWalk) checkClosed() {
+	for _, r := range w.closed {
+		if _, ok := w.txStarts[r.TxTo.UnixNano()]; !ok || !r.TxTo.After(r.TxFrom) {
+			w.report.Divergence = &Divergence{
+				RecordID: r.ID,
+				Reason:   "superseded at an instant matching no later chained write — TxTo has been altered, or the write that closed it bypassed the chain",
 			}
+			return
 		}
 	}
-
-	if report.Divergence == nil {
-		report.Head = prev
-	}
-	return report, nil
 }
 
 // ChainHead returns the entity's current chain head: the chain value of the
@@ -473,9 +498,9 @@ func (l *Log) ChainHead(ctx context.Context, kind, entityID string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	for i := len(entries) - 1; i >= 0; i-- {
+	for _, entrie := range slices.Backward(entries) {
 		var token string
-		if e := entries[i]; e.tomb != nil {
+		if e := entrie; e.tomb != nil {
 			token = e.tomb.ChainHash
 		} else {
 			token = e.rec.Meta[MetaChain]

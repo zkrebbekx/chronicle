@@ -5,6 +5,11 @@ import (
 	"testing"
 )
 
+// Errors that this file's tests inject.
+var (
+	errUnexpectedEndOfJSONInput = errors.New("unexpected end of JSON input")
+)
+
 // The error types are what a caller pattern-matches on, so their messages and
 // their unwrapping are API rather than diagnostics: a message that names the
 // wrong field, or an Unwrap that drops the cause, breaks callers as surely as a
@@ -38,7 +43,7 @@ func TestKindError(t *testing.T) {
 }
 
 func TestCodecError(t *testing.T) {
-	cause := errors.New("unexpected end of JSON input")
+	cause := errUnexpectedEndOfJSONInput
 
 	t.Run("given a codec failure on a known record", func(t *testing.T) {
 		err := &CodecError{Codec: "json", RecordID: "r-1", Err: cause}

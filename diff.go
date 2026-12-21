@@ -185,7 +185,7 @@ func diffMaps(path string, oldVal, newVal map[string]any, out *[]FieldChange) {
 
 func diffArrays(path string, oldVal, newVal []any, out *[]FieldChange) {
 	n := max(len(oldVal), len(newVal))
-	for i := 0; i < n; i++ {
+	for i := range n {
 		child := path + "/" + itoa(i)
 		switch {
 		case i >= len(newVal):

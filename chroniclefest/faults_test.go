@@ -12,6 +12,12 @@ import (
 	"github.com/zkrebbekx/chronicle/chroniclefest"
 )
 
+// The errors the fake stores in this file return.
+var (
+	errNotOpen      = errors.New("is not open for supersession")
+	errDuplicateKey = errors.New("duplicate key")
+)
+
 // This file holds deliberately broken stores, one fault each, and nothing else.
 // [TestSuiteCatchesFaults] runs the conformance suite against every one of them
 // and asserts that the suite fails on the check that names the fault.
@@ -123,7 +129,8 @@ func (s *noConflictDetection) Apply(ctx context.Context, req chronicle.ApplyRequ
 	// inside it and must not touch the store.
 	closed := map[chronicle.RecordID]bool{}
 	if recs, _, err := s.inner().Query(ctx, chronicle.Query{}); err == nil {
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			if !r.IsCurrent() {
 				closed[r.ID] = true
 			}
@@ -172,10 +179,10 @@ func (s *zeroTx) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Ti
 // to every as-of query rather than merely historical.
 type frozenTx struct{ base }
 
-var frozen = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+func frozen() time.Time { return time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC) }
 
 func (s *frozenTx) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Time, error) {
-	req.TxAt = frozen
+	req.TxAt = frozen()
 	return s.inner().Apply(ctx, req)
 }
 
@@ -200,9 +207,10 @@ func (s *uniTemporal) Get(ctx context.Context, q chronicle.GetQuery) (*chronicle
 		}
 	}
 	newest := recs[0]
-	for _, r := range recs[1:] {
-		if chronicle.CompareRecords(r, newest) > 0 {
-			newest = r
+	for i := range recs[1:] {
+		r := &recs[1:][i]
+		if chronicle.CompareRecords(*r, newest) > 0 {
+			newest = *r
 		}
 	}
 	return &newest, nil
@@ -298,6 +306,7 @@ func (s *alwaysCursor) Query(ctx context.Context, q chronicle.Query) ([]chronicl
 // mapRecords returns a store whose reads run every record through fn.
 type mapRecords struct {
 	base
+
 	fn func(chronicle.Record) chronicle.Record
 }
 
@@ -327,20 +336,19 @@ func (s *mapRecords) Query(ctx context.Context, q chronicle.Query) ([]chronicle.
 // everything except a look at the round trip and a query far enough out.
 type sentinelValidBounds struct{ base }
 
-var (
-	farPast   = time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
-	farFuture = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
-)
+func farPast() time.Time { return time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+func farFuture() time.Time { return time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC) }
 
 func (s *sentinelValidBounds) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Time, error) {
 	return s.inner().Apply(ctx, planWith(req, func(w chronicle.Write) chronicle.Write {
 		w.Insert = slices.Clone(w.Insert)
 		for i := range w.Insert {
 			if w.Insert[i].ValidFrom.IsZero() {
-				w.Insert[i].ValidFrom = farPast
+				w.Insert[i].ValidFrom = farPast()
 			}
 			if w.Insert[i].ValidTo.IsZero() {
-				w.Insert[i].ValidTo = farFuture
+				w.Insert[i].ValidTo = farFuture()
 			}
 		}
 		return w
@@ -352,6 +360,7 @@ func (s *sentinelValidBounds) Apply(ctx context.Context, req chronicle.ApplyRequ
 // caller reads.
 type aliasesRecords struct {
 	base
+
 	mu   sync.Mutex
 	seen map[chronicle.RecordID]*chronicle.Record
 }
@@ -384,7 +393,7 @@ type skipsValidation struct{ base }
 
 func (s *skipsValidation) Query(ctx context.Context, q chronicle.Query) ([]chronicle.Record, chronicle.Cursor, error) {
 	if err := q.Validate(); err != nil {
-		return nil, chronicle.NoCursor, nil
+		return nil, chronicle.NoCursor, nil //nolint:nilerr // dropping the error is the fault under test.
 	}
 	return s.inner().Query(ctx, q)
 }
@@ -396,8 +405,7 @@ type bareIntervalError struct{ base }
 
 func (s *bareIntervalError) Query(ctx context.Context, q chronicle.Query) ([]chronicle.Record, chronicle.Cursor, error) {
 	if err := q.Validate(); err != nil {
-		var ie *chronicle.IntervalError
-		if errors.As(err, &ie) {
+		if _, ok := errors.AsType[*chronicle.IntervalError](err); ok {
 			return nil, chronicle.NoCursor, chronicle.ErrInvalidInterval
 		}
 		return nil, chronicle.NoCursor, err
@@ -470,8 +478,9 @@ func (s *duplicatesRows) Query(ctx context.Context, q chronicle.Query) ([]chroni
 		return recs, cursor, err
 	}
 	out := make([]chronicle.Record, 0, 2*len(recs))
-	for _, r := range recs {
-		out = append(out, r, r)
+	for i := range recs {
+		r := &recs[i]
+		out = append(out, *r, *r)
 	}
 	return out, cursor, nil
 }
@@ -485,7 +494,8 @@ type strictSupersede struct{ base }
 func (s *strictSupersede) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Time, error) {
 	live := map[chronicle.RecordID]bool{}
 	if recs, _, err := s.inner().Query(ctx, chronicle.Query{CurrentOnly: true}); err == nil {
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			live[r.ID] = true
 		}
 	}
@@ -498,7 +508,7 @@ func (s *strictSupersede) Apply(ctx context.Context, req chronicle.ApplyRequest)
 		if len(w.Insert) == 0 {
 			for _, id := range w.Supersede {
 				if !live[id] {
-					return w, fmt.Errorf("chroniclefest: %s is not open for supersession", id)
+					return w, fmt.Errorf("chroniclefest: %s %w", id, errNotOpen)
 				}
 			}
 		}
@@ -514,7 +524,8 @@ type rejectsDuplicateIDs struct{ base }
 func (s *rejectsDuplicateIDs) Apply(ctx context.Context, req chronicle.ApplyRequest) (time.Time, error) {
 	seen := map[chronicle.RecordID]bool{}
 	if recs, _, err := s.inner().Query(ctx, chronicle.Query{}); err == nil {
-		for _, r := range recs {
+		for i := range recs {
+			r := &recs[i]
 			seen[r.ID] = true
 		}
 	}
@@ -524,9 +535,10 @@ func (s *rejectsDuplicateIDs) Apply(ctx context.Context, req chronicle.ApplyRequ
 		if err != nil {
 			return w, err
 		}
-		for _, r := range w.Insert {
+		for i := range w.Insert {
+			r := &w.Insert[i]
 			if seen[r.ID] {
-				return w, fmt.Errorf("chroniclefest: duplicate key %s", r.ID)
+				return w, fmt.Errorf("chroniclefest: %w %s", errDuplicateKey, r.ID)
 			}
 		}
 		return w, nil
@@ -649,6 +661,7 @@ func (s *nullsLastOrder) Query(ctx context.Context, q chronicle.Query) ([]chroni
 // way out, which is indistinguishable from the caller's side.
 type honoursIncomingTxFrom struct {
 	base
+
 	mu     sync.Mutex
 	claims map[chronicle.RecordID]time.Time
 }
@@ -660,22 +673,14 @@ func (s *honoursIncomingTxFrom) Apply(ctx context.Context, req chronicle.ApplyRe
 		if s.claims == nil {
 			s.claims = map[chronicle.RecordID]time.Time{}
 		}
-		for _, r := range w.Insert {
+		for i := range w.Insert {
+			r := &w.Insert[i]
 			if !r.TxFrom.IsZero() {
 				s.claims[r.ID] = r.TxFrom
 			}
 		}
 		return w
 	}))
-}
-
-func (s *honoursIncomingTxFrom) rewrite(r chronicle.Record) chronicle.Record {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if claimed, ok := s.claims[r.ID]; ok {
-		r.TxFrom = claimed
-	}
-	return r
 }
 
 func (s *honoursIncomingTxFrom) Get(ctx context.Context, q chronicle.GetQuery) (*chronicle.Record, error) {
@@ -696,6 +701,15 @@ func (s *honoursIncomingTxFrom) Query(ctx context.Context, q chronicle.Query) ([
 		recs[i] = s.rewrite(recs[i])
 	}
 	return recs, cursor, nil
+}
+
+func (s *honoursIncomingTxFrom) rewrite(r chronicle.Record) chronicle.Record {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if claimed, ok := s.claims[r.ID]; ok {
+		r.TxFrom = claimed
+	}
+	return r
 }
 
 // truncatesValidToTheDay keeps valid times only to the day, which the suite's
@@ -747,7 +761,7 @@ func (s *phantomRow) Query(ctx context.Context, q chronicle.Query) ([]chronicle.
 	}
 	ghost := chronicle.Record{
 		ID: "phantom", Kind: q.Kind, EntityID: q.EntityID,
-		Data: []byte("{}"), TxFrom: frozen, Actor: chronicle.Actor{ID: "u-nobody"},
+		Data: []byte("{}"), TxFrom: frozen(), Actor: chronicle.Actor{ID: "u-nobody"},
 	}
 	return []chronicle.Record{ghost}, chronicle.EncodeCursor(ghost), nil
 }

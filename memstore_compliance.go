@@ -43,11 +43,12 @@ func (s *MemStore) Delete(ctx context.Context, ids []RecordID) (int, error) {
 		return 0, nil
 	}
 
-	now := time.Now().UTC()
+	now := SystemClock.Now()
 	kept := make([]Record, 0, len(s.recs)-len(doomed))
-	for _, r := range s.recs {
+	for i := range s.recs {
+		r := &s.recs[i]
 		if _, dead := doomed[r.ID]; !dead {
-			kept = append(kept, r)
+			kept = append(kept, *r)
 			continue
 		}
 		if hash, chained := r.Meta[MetaChain]; chained {
@@ -75,7 +76,8 @@ func (s *MemStore) Delete(ctx context.Context, ids []RecordID) (int, error) {
 func (s *MemStore) reindexLocked() {
 	s.byID = make(map[RecordID]int, len(s.recs))
 	s.byEntry = make(map[entityKey][]int, len(s.byEntry))
-	for i, r := range s.recs {
+	for i := range s.recs {
+		r := &s.recs[i]
 		s.byID[r.ID] = i
 		key := entityKey{kind: r.Kind, entityID: r.EntityID}
 		s.byEntry[key] = append(s.byEntry[key], i)
@@ -136,7 +138,7 @@ func (s *MemStore) PlaceHold(ctx context.Context, h Hold) (Hold, error) {
 	}
 
 	h.EffectiveFrom = utcOrZero(h.EffectiveFrom)
-	h.PlacedAt = time.Now().UTC()
+	h.PlacedAt = SystemClock.Now()
 	h.ReleasedAt = time.Time{}
 	h.ReleasedBy = Actor{}
 	h.ReleaseReason = ""
@@ -170,7 +172,7 @@ func (s *MemStore) ReleaseHold(ctx context.Context, id string, by Actor, reason 
 	if !s.holds[idx].ReleasedAt.IsZero() {
 		return Hold{}, &HoldError{ID: id, Err: ErrHoldReleased}
 	}
-	s.holds[idx].ReleasedAt = time.Now().UTC()
+	s.holds[idx].ReleasedAt = SystemClock.Now()
 	s.holds[idx].ReleasedBy = by
 	s.holds[idx].ReleaseReason = reason
 	return s.holds[idx], nil

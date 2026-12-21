@@ -12,7 +12,13 @@ import (
 	"time"
 
 	"github.com/zkrebbekx/chronicle"
+
 	"github.com/zkrebbekx/chronicle/pgstore"
+)
+
+// Errors that this file's tests inject.
+var (
+	errCallerChangedItsMind = errors.New("the caller changed its mind")
 )
 
 // TestNew covers configuration, which is the part of the adapter that runs
@@ -172,7 +178,7 @@ func TestSchemaSQL(t *testing.T) {
 // TestMigrate covers the migration entry point against a real database.
 func TestMigrate(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a schema that has already been migrated", func(t *testing.T) {
 		store := newStore(t, db)
@@ -223,13 +229,14 @@ func TestMigrate(t *testing.T) {
 				}
 			})
 			t.Run("then the two hold separate logs", func(t *testing.T) {
-				if _, err := second.Apply(ctx, chronicle.ApplyRequest{
+				_, err := second.Apply(ctx, chronicle.ApplyRequest{
 					Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 					Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
 						ID: "only-in-second", Kind: "employee", EntityID: "e1",
-						ValidFrom: march, Actor: alice,
+						ValidFrom: march(), Actor: alice(),
 					}}}),
-				}); err != nil {
+				})
+				if err != nil {
 					t.Fatalf("Apply failed: %v", err)
 				}
 				recs, _, err := second.Query(ctx, chronicle.Query{})
@@ -257,7 +264,7 @@ func TestMigrate(t *testing.T) {
 			t.Fatalf("creating schema %s: %v", schema, err)
 		}
 		t.Cleanup(func() {
-			if _, err := db.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`); err != nil {
+			if _, err := db.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`); err != nil {
 				t.Errorf("dropping schema %s: %v", schema, err)
 			}
 		})
@@ -266,10 +273,8 @@ func TestMigrate(t *testing.T) {
 			errs := make([]error, workers)
 			start := make(chan struct{})
 			var wg sync.WaitGroup
-			for w := 0; w < workers; w++ {
-				wg.Add(1)
-				go func(w int) {
-					defer wg.Done()
+			for w := range workers {
+				wg.Go(func() {
 					store, err := pgstore.New(db, pgstore.WithSchema(schema))
 					if err != nil {
 						errs[w] = err
@@ -277,7 +282,7 @@ func TestMigrate(t *testing.T) {
 					}
 					<-start // line the replicas up so they genuinely collide
 					errs[w] = store.Migrate(ctx)
-				}(w)
+				})
 			}
 			close(start)
 			wg.Wait()
@@ -295,12 +300,13 @@ func TestMigrate(t *testing.T) {
 				if err != nil {
 					t.Fatalf("New failed: %v", err)
 				}
-				if _, err := store.Apply(ctx, chronicle.ApplyRequest{
+				_, err = store.Apply(ctx, chronicle.ApplyRequest{
 					Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 					Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
-						ID: "boot-1", Kind: "employee", EntityID: "e1", ValidFrom: march, Actor: alice,
+						ID: "boot-1", Kind: "employee", EntityID: "e1", ValidFrom: march(), Actor: alice(),
 					}}}),
-				}); err != nil {
+				})
+				if err != nil {
 					t.Fatalf("Apply after concurrent migration failed: %v", err)
 				}
 			})
@@ -312,7 +318,7 @@ func TestMigrate(t *testing.T) {
 // suite has no vocabulary for, because they are specific to a SQL store.
 func TestApplyEdgeCases(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("given a request with no plan", func(t *testing.T) {
 		store := newStore(t, db)
@@ -327,7 +333,7 @@ func TestApplyEdgeCases(t *testing.T) {
 
 	t.Run("given a plan that fails", func(t *testing.T) {
 		store := newStore(t, db)
-		want := errors.New("the caller changed its mind")
+		want := errCallerChangedItsMind
 		t.Run("when it is applied", func(t *testing.T) {
 			_, err := store.Apply(ctx, chronicle.ApplyRequest{
 				Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
@@ -361,8 +367,8 @@ func TestApplyEdgeCases(t *testing.T) {
 			_, err := store.Apply(ctx, chronicle.ApplyRequest{
 				Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 				Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{
-					{ID: "a", Kind: "employee", EntityID: "e1", ValidFrom: march, ValidTo: july, Actor: alice},
-					{ID: "b", Kind: "employee", EntityID: "e1", ValidFrom: april, ValidTo: june, Actor: alice},
+					{ID: "a", Kind: "employee", EntityID: "e1", ValidFrom: march(), ValidTo: july(), Actor: alice()},
+					{ID: "b", Kind: "employee", EntityID: "e1", ValidFrom: april(), ValidTo: june(), Actor: alice()},
 				}}),
 			})
 			t.Run("then it is reported as a conflict", func(t *testing.T) {
@@ -384,21 +390,22 @@ func TestApplyEdgeCases(t *testing.T) {
 		store := newStore(t, db)
 		const n = 2500
 		recs := make([]chronicle.Record, 0, n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			recs = append(recs, chronicle.Record{
 				ID:        chronicle.RecordID(pad(i)),
 				Kind:      "employee",
 				EntityID:  "e" + pad(i),
 				Data:      []byte(`{"v":1}`),
-				ValidFrom: march,
-				Actor:     alice,
+				ValidFrom: march(),
+				Actor:     alice(),
 			})
 		}
 		t.Run("when it is applied", func(t *testing.T) {
 			t.Run("then every record lands", func(t *testing.T) {
-				if _, err := store.Apply(ctx, chronicle.ApplyRequest{
+				_, err := store.Apply(ctx, chronicle.ApplyRequest{
 					Plan: chronicle.StaticWrite(chronicle.Write{Insert: recs}),
-				}); err != nil {
+				})
+				if err != nil {
 					t.Fatalf("Apply failed: %v", err)
 				}
 				if got := countRows(ctx, t, db, store.Table()); got != n {
@@ -414,7 +421,7 @@ func TestApplyEdgeCases(t *testing.T) {
 			tx, err := store.Apply(ctx, chronicle.ApplyRequest{
 				Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 				Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
-					ID: "nil-data", Kind: "employee", EntityID: "e1", ValidFrom: march, Actor: alice,
+					ID: "nil-data", Kind: "employee", EntityID: "e1", ValidFrom: march(), Actor: alice(),
 				}}}),
 			})
 			if err != nil {
@@ -422,7 +429,7 @@ func TestApplyEdgeCases(t *testing.T) {
 			}
 			t.Run("then it comes back nil rather than as an empty slice", func(t *testing.T) {
 				got, err := store.Get(ctx, chronicle.GetQuery{
-					Kind: "employee", EntityID: "e1", ValidAt: may, TxAt: tx,
+					Kind: "employee", EntityID: "e1", ValidAt: may(), TxAt: tx,
 				})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
@@ -438,13 +445,13 @@ func TestApplyEdgeCases(t *testing.T) {
 		store := newStore(t, db)
 		t.Run("when a record carries a large metadata map", func(t *testing.T) {
 			meta := map[string]string{}
-			for i := 0; i < 200; i++ {
+			for i := range 200 {
 				meta[pad(i)] = strings.Repeat("v", 64)
 			}
 			tx, err := store.Apply(ctx, chronicle.ApplyRequest{
 				Entity: chronicle.EntityRef{Kind: "employee", EntityID: "e1"},
 				Plan: chronicle.StaticWrite(chronicle.Write{Insert: []chronicle.Record{{
-					ID: "meta", Kind: "employee", EntityID: "e1", ValidFrom: march, Actor: alice, Meta: meta,
+					ID: "meta", Kind: "employee", EntityID: "e1", ValidFrom: march(), Actor: alice(), Meta: meta,
 				}}}),
 			})
 			if err != nil {
@@ -452,7 +459,7 @@ func TestApplyEdgeCases(t *testing.T) {
 			}
 			t.Run("then every key survives the round trip", func(t *testing.T) {
 				got, err := store.Get(ctx, chronicle.GetQuery{
-					Kind: "employee", EntityID: "e1", ValidAt: may, TxAt: tx,
+					Kind: "employee", EntityID: "e1", ValidAt: may(), TxAt: tx,
 				})
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
@@ -475,18 +482,18 @@ func TestApplyEdgeCases(t *testing.T) {
 		}{
 			{"an empty valid interval", chronicle.Record{
 				ID: "bad-empty", Kind: "employee", EntityID: "e1",
-				ValidFrom: march, ValidTo: march, Actor: alice,
+				ValidFrom: march(), ValidTo: march(), Actor: alice(),
 			}},
 			{"an inverted valid interval", chronicle.Record{
 				ID: "bad-inverted", Kind: "employee", EntityID: "e1",
-				ValidFrom: june, ValidTo: march, Actor: alice,
+				ValidFrom: june(), ValidTo: march(), Actor: alice(),
 			}},
 			{"a missing actor", chronicle.Record{
-				ID: "bad-actor", Kind: "employee", EntityID: "e1", ValidFrom: march,
+				ID: "bad-actor", Kind: "employee", EntityID: "e1", ValidFrom: march(),
 			}},
 			{"an undefined intent", chronicle.Record{
 				ID: "bad-intent", Kind: "employee", EntityID: "e1",
-				ValidFrom: march, Actor: alice, Intent: chronicle.Intent(200),
+				ValidFrom: march(), Actor: alice(), Intent: chronicle.Intent(200),
 			}},
 		}
 		for _, tc := range cases {
@@ -526,10 +533,11 @@ func TestApplyEdgeCases(t *testing.T) {
 		// any read, and without the extended floor the close would produce
 		// tx_to <= tx_from and a constraint violation.
 		store := newStore(t, db)
-		if _, err := db.ExecContext(ctx, `INSERT INTO `+store.Table()+
+		_, err := db.ExecContext(ctx, `INSERT INTO `+store.Table()+
 			` (id, kind, entity_id, valid_from, tx_from, actor_id) VALUES `+
 			`('future', 'employee', 'e1', $1, clock_timestamp() + interval '1 hour', 'u-alice')`,
-			march); err != nil {
+			march())
+		if err != nil {
 			t.Fatalf("seeding the future record: %v", err)
 		}
 
@@ -539,7 +547,7 @@ func TestApplyEdgeCases(t *testing.T) {
 					Supersede: []chronicle.RecordID{"future"},
 					Insert: []chronicle.Record{{
 						ID: "replacement", Kind: "employee", EntityID: "e1",
-						ValidFrom: march, Actor: alice,
+						ValidFrom: march(), Actor: alice(),
 					}},
 				}),
 			})
@@ -552,8 +560,9 @@ func TestApplyEdgeCases(t *testing.T) {
 			t.Run("then the closed record keeps a non-empty transaction interval", func(t *testing.T) {
 				var open bool
 				var txFrom, txTo time.Time
-				if qerr := db.QueryRowContext(ctx, `SELECT tx_to IS NULL, tx_from, COALESCE(tx_to, 'epoch') FROM `+
-					store.Table()+` WHERE id = 'future'`).Scan(&open, &txFrom, &txTo); qerr != nil {
+				qerr := db.QueryRowContext(ctx, `SELECT tx_to IS NULL, tx_from, COALESCE(tx_to, 'epoch') FROM `+
+					store.Table()+` WHERE id = 'future'`).Scan(&open, &txFrom, &txTo)
+				if qerr != nil {
 					t.Fatalf("reading the superseded record: %v", qerr)
 				}
 				if open {
@@ -576,7 +585,7 @@ func TestApplyEdgeCases(t *testing.T) {
 // most dangerous possible answer from an audit log.
 func TestErrorPropagation(t *testing.T) {
 	db := testDB(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	store, err := pgstore.New(db, pgstore.WithTable("chronicle_no_such_table"))
 	if err != nil {

@@ -43,7 +43,7 @@ type Keyring struct {
 // [DefaultKeysTable] as the default table name.
 func NewKeyring(db *sql.DB, opts ...Option) (*Keyring, error) {
 	if db == nil {
-		return nil, errors.New("pgstore: NewKeyring requires a non-nil *sql.DB")
+		return nil, fmt.Errorf("pgstore: NewKeyring: %w", errNilDB)
 	}
 	cfg := config{table: DefaultKeysTable}
 	for _, opt := range opts {
@@ -104,7 +104,7 @@ func (k *Keyring) Key(ctx context.Context, subject string) ([]byte, error) {
 		return nil, err
 	}
 	if subject == "" {
-		return nil, &chronicle.KeyError{Err: errors.New("subject is empty")}
+		return nil, &chronicle.KeyError{Err: errEmptySubject}
 	}
 
 	key, found, err := k.lookup(ctx, subject)
@@ -113,12 +113,14 @@ func (k *Keyring) Key(ctx context.Context, subject string) ([]byte, error) {
 	}
 
 	fresh := make([]byte, chronicle.KeySize)
-	if _, err := cryptorand.Read(fresh); err != nil {
+	_, err = cryptorand.Read(fresh)
+	if err != nil {
 		return nil, &chronicle.KeyError{Subject: subject, Err: err}
 	}
-	if _, err := k.db.ExecContext(ctx,
+	_, err = k.db.ExecContext(ctx,
 		`INSERT INTO `+k.qualified+` (subject, key) VALUES ($1, $2) ON CONFLICT (subject) DO NOTHING`,
-		subject, fresh); err != nil {
+		subject, fresh)
+	if err != nil {
 		return nil, &chronicle.KeyError{Subject: subject, Err: err}
 	}
 
@@ -127,9 +129,31 @@ func (k *Keyring) Key(ctx context.Context, subject string) ([]byte, error) {
 		return nil, err
 	}
 	if !found {
-		return nil, &chronicle.KeyError{Subject: subject, Err: errors.New("key vanished between insert and read")}
+		return nil, &chronicle.KeyError{Subject: subject, Err: errKeyVanished}
 	}
 	return key, nil
+}
+
+// DestroyKey implements [chronicle.Keyring]. The row survives with the key
+// nulled, which is the marker that keeps destruction terminal; a subject that
+// never had a key gets the marker directly. COALESCE keeps the first
+// destruction's timestamp across repeats.
+func (k *Keyring) DestroyKey(ctx context.Context, subject string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if subject == "" {
+		return &chronicle.KeyError{Err: errEmptySubject}
+	}
+	_, err := k.db.ExecContext(ctx,
+		`INSERT INTO `+k.qualified+` AS keys (subject, key, destroyed_at) VALUES ($1, NULL, clock_timestamp())`+
+			` ON CONFLICT (subject) DO UPDATE SET key = NULL,`+
+			` destroyed_at = COALESCE(keys.destroyed_at, clock_timestamp())`,
+		subject)
+	if err != nil {
+		return &chronicle.KeyError{Subject: subject, Err: err}
+	}
+	return nil
 }
 
 // lookup reads a subject's row, translating a destroyed subject into
@@ -152,31 +176,12 @@ func (k *Keyring) lookup(ctx context.Context, subject string) (key []byte, found
 		return nil, false, &chronicle.KeyError{Subject: subject, Err: chronicle.ErrKeyDestroyed}
 	}
 	if len(stored) != chronicle.KeySize {
-		return nil, false, &chronicle.KeyError{Subject: subject,
-			Err: fmt.Errorf("stored key has %d bytes; want %d", len(stored), chronicle.KeySize)}
+		return nil, false, &chronicle.KeyError{
+			Subject: subject,
+			Err:     fmt.Errorf("%w: %d bytes; want %d", errKeyLength, len(stored), chronicle.KeySize),
+		}
 	}
 	return stored, true, nil
-}
-
-// DestroyKey implements [chronicle.Keyring]. The row survives with the key
-// nulled, which is the marker that keeps destruction terminal; a subject that
-// never had a key gets the marker directly. COALESCE keeps the first
-// destruction's timestamp across repeats.
-func (k *Keyring) DestroyKey(ctx context.Context, subject string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if subject == "" {
-		return &chronicle.KeyError{Err: errors.New("subject is empty")}
-	}
-	if _, err := k.db.ExecContext(ctx,
-		`INSERT INTO `+k.qualified+` AS keys (subject, key, destroyed_at) VALUES ($1, NULL, clock_timestamp())`+
-			` ON CONFLICT (subject) DO UPDATE SET key = NULL,`+
-			` destroyed_at = COALESCE(keys.destroyed_at, clock_timestamp())`,
-		subject); err != nil {
-		return &chronicle.KeyError{Subject: subject, Err: err}
-	}
-	return nil
 }
 
 // Compile-time assertion.

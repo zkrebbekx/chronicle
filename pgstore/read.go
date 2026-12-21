@@ -73,11 +73,11 @@ func (s *Store) Query(ctx context.Context, q chronicle.Query) ([]chronicle.Recor
 		if err != nil {
 			return nil, chronicle.NoCursor, err
 		}
-		b.where(s.keysetPredicate(b, key, q.Descending))
+		b.where(s.keysetPredicate(b, key, compareOp(&q)))
 	}
 
 	query := `SELECT ` + columns + ` FROM ` + s.qualified + b.whereClause() +
-		` ORDER BY ` + orderDirection(q.Descending)
+		` ORDER BY ` + orderBy(&q)
 	if q.Limit > 0 {
 		query += ` LIMIT ` + strconv.Itoa(q.Limit+1)
 	}
@@ -152,11 +152,10 @@ func (s *Store) buildFilters(b *builder, q chronicle.Query) {
 // because Postgres understands a row comparison as a single index condition
 // over the matching index, so a resumed page starts with a seek rather than a
 // scan-and-discard.
-func (s *Store) keysetPredicate(b *builder, key chronicle.CursorKey, descending bool) string {
-	op := ">"
-	if descending {
-		op = "<"
-	}
+//
+// op is ">" for an ascending scan and "<" for a descending one; see
+// [compareOp].
+func (s *Store) keysetPredicate(b *builder, key chronicle.CursorKey, op string) string {
 	// The unbounded valid start is -infinity on both sides of the comparison,
 	// so that a cursor sitting on an unbounded record resumes correctly rather
 	// than comparing against NULL and yielding no rows at all.
@@ -169,11 +168,19 @@ func (s *Store) keysetPredicate(b *builder, key chronicle.CursorKey, descending 
 		b.arg(string(key.ID)) + `::text COLLATE "C")`
 }
 
-// orderDirection renders chronicle's total order in the requested direction.
-// Descending must reverse every term, or the order stops being the exact
-// reverse and pagination stops lining up with the ascending scan.
-func orderDirection(descending bool) string {
-	if descending {
+// compareOp is the row comparison that resumes q's scan after its cursor.
+func compareOp(q *chronicle.Query) string {
+	if q.Descending {
+		return "<"
+	}
+	return ">"
+}
+
+// orderBy renders chronicle's total order in q's direction. Descending must
+// reverse every term, or the order stops being the exact reverse and
+// pagination stops lining up with the ascending scan.
+func orderBy(q *chronicle.Query) string {
+	if q.Descending {
 		return `tx_from DESC, COALESCE(valid_from, '-infinity'::timestamptz) DESC, id DESC`
 	}
 	return orderKey
@@ -214,7 +221,7 @@ func scanRecord(sc scanner) (chronicle.Record, error) {
 		validTo    sql.NullTime
 		txFrom     sql.NullTime
 		txTo       sql.NullTime
-		intent     int16
+		intent     chronicle.Intent
 		metaRaw    []byte
 		reason     string
 		actorID    string
@@ -252,7 +259,7 @@ func scanRecord(sc scanner) (chronicle.Record, error) {
 		TxTo:      fromNullTime(txTo),
 		Actor:     chronicle.Actor{ID: actorID, Type: actorType, Name: actorName},
 		Reason:    reason,
-		Intent:    chronicle.Intent(intent),
+		Intent:    intent,
 		Meta:      metaParsed,
 	}
 	return rec, nil

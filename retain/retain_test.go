@@ -10,13 +10,23 @@ import (
 	"github.com/zkrebbekx/chronicle/retain"
 )
 
+// Errors that this file's tests inject.
 var (
-	base  = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	jan   = time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
-	feb   = time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
-	alice = chronicle.Actor{ID: "u-1", Name: "Alice"}
-	bob   = chronicle.Actor{ID: "u-2", Name: "Bob"}
+	errHoldsUnavailable   = errors.New("holds unavailable")
+	errDeletionRefused    = errors.New("deletion refused")
+	errScanFailed         = errors.New("scan failed")
+	errArchiveStorageFull = errors.New("archive storage full")
 )
+
+func base() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+func jan() time.Time { return time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC) }
+
+func feb() time.Time { return time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC) }
+
+func alice() chronicle.Actor { return chronicle.Actor{ID: "u-1", Name: "Alice"} }
+
+func bob() chronicle.Actor { return chronicle.Actor{ID: "u-2", Name: "Bob"} }
 
 const (
 	employee = "employee"
@@ -36,7 +46,7 @@ func newFixture(t *testing.T, opts ...chronicle.Option) *fixture {
 	t.Helper()
 	f := &fixture{
 		store: chronicle.NewMemStore(),
-		clock: chronicle.NewFixedClock(base),
+		clock: chronicle.NewFixedClock(base()),
 	}
 	f.log = chronicle.NewLog(f.store, append([]chronicle.Option{chronicle.WithClock(f.clock)}, opts...)...)
 	return f
@@ -47,7 +57,7 @@ func newFixture(t *testing.T, opts ...chronicle.Option) *fixture {
 func (f *fixture) put(t *testing.T, kind, id, data string) chronicle.Result {
 	t.Helper()
 	f.clock.Advance(time.Second)
-	res, err := f.log.Put(context.Background(), kind, id, []byte(data), jan, time.Time{}, alice)
+	res, err := f.log.Put(t.Context(), kind, id, []byte(data), jan(), time.Time{}, alice())
 	if err != nil {
 		t.Fatalf("Put(%s/%s) failed: %v", kind, id, err)
 	}
@@ -67,7 +77,7 @@ func (f *fixture) supersededVersions(t *testing.T, kind, id string, n int) time.
 
 func (f *fixture) records(t *testing.T, kind string) []chronicle.Record {
 	t.Helper()
-	recs, _, err := f.store.Query(context.Background(), chronicle.Query{Kind: kind})
+	recs, _, err := f.store.Query(t.Context(), chronicle.Query{Kind: kind})
 	if err != nil {
 		t.Fatalf("Query failed: %v", err)
 	}
@@ -87,34 +97,34 @@ func (deleterOnly) Holds() {}
 type failingHolds struct{ *chronicle.MemStore }
 
 func (s failingHolds) Holds(context.Context) ([]chronicle.Hold, error) {
-	return nil, errors.New("holds unavailable")
+	return nil, errHoldsUnavailable
 }
 
 // failingDelete refuses every deletion after reads succeeded.
 type failingDelete struct{ *chronicle.MemStore }
 
 func (s failingDelete) Delete(context.Context, []chronicle.RecordID) (int, error) {
-	return 0, errors.New("deletion refused")
+	return 0, errDeletionRefused
 }
 
 // failingQuery cannot be scanned.
 type failingQuery struct{ *chronicle.MemStore }
 
 func (s failingQuery) Query(context.Context, chronicle.Query) ([]chronicle.Record, chronicle.Cursor, error) {
-	return nil, chronicle.NoCursor, errors.New("scan failed")
+	return nil, chronicle.NoCursor, errScanFailed
 }
 
 func TestSweepValidation(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	store := chronicle.NewMemStore()
 
 	t.Run("given no policy at all", func(t *testing.T) {
 		t.Run("when a sweep is planned", func(t *testing.T) {
 			t.Run("then it refuses — no default retention period ships", func(t *testing.T) {
-				if _, err := retain.Plan(ctx, store, nil, feb); !errors.Is(err, retain.ErrNoPolicy) {
+				if _, err := retain.Plan(ctx, store, nil, feb()); !errors.Is(err, retain.ErrNoPolicy) {
 					t.Fatalf("Plan = %v; want ErrNoPolicy", err)
 				}
-				if _, err := retain.Execute(ctx, store, nil, feb); !errors.Is(err, retain.ErrNoPolicy) {
+				if _, err := retain.Execute(ctx, store, nil, feb()); !errors.Is(err, retain.ErrNoPolicy) {
 					t.Fatalf("Execute = %v; want ErrNoPolicy", err)
 				}
 			})
@@ -137,7 +147,7 @@ func TestSweepValidation(t *testing.T) {
 		for _, tc := range cases {
 			t.Run("when the sweep is given "+tc.name, func(t *testing.T) {
 				t.Run("then it is rejected before touching the store", func(t *testing.T) {
-					if _, err := retain.Plan(ctx, store, tc.policies, feb); !errors.Is(err, retain.ErrInvalidPolicy) {
+					if _, err := retain.Plan(ctx, store, tc.policies, feb()); !errors.Is(err, retain.ErrInvalidPolicy) {
 						t.Fatalf("Plan = %v; want ErrInvalidPolicy", err)
 					}
 				})
@@ -147,7 +157,7 @@ func TestSweepValidation(t *testing.T) {
 
 	t.Run("given a store without the deletion capability", func(t *testing.T) {
 		t.Run("when Execute is asked to sweep it", func(t *testing.T) {
-			_, err := retain.Execute(ctx, coreOnly{store}, []retain.Policy{{Kind: employee, KeepFor: week}}, feb)
+			_, err := retain.Execute(ctx, coreOnly{store}, []retain.Policy{{Kind: employee, KeepFor: week}}, feb())
 			t.Run("then it refuses with ErrNoDeleter", func(t *testing.T) {
 				if !errors.Is(err, retain.ErrNoDeleter) {
 					t.Fatalf("Execute = %v; want ErrNoDeleter", err)
@@ -156,7 +166,7 @@ func TestSweepValidation(t *testing.T) {
 		})
 		t.Run("when Plan is asked the same", func(t *testing.T) {
 			t.Run("then it works — planning only reads", func(t *testing.T) {
-				if _, err := retain.Plan(ctx, coreOnly{store}, []retain.Policy{{Kind: employee, KeepFor: week}}, feb); err != nil {
+				if _, err := retain.Plan(ctx, coreOnly{store}, []retain.Policy{{Kind: employee, KeepFor: week}}, feb()); err != nil {
 					t.Fatalf("Plan = %v; want nil", err)
 				}
 			})
@@ -165,7 +175,7 @@ func TestSweepValidation(t *testing.T) {
 }
 
 func TestSweepEligibility(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	t.Run("given superseded and current records of mixed ages", func(t *testing.T) {
@@ -254,7 +264,7 @@ func TestSweepEligibility(t *testing.T) {
 		f.put(t, employee, "e1", `{"v":0}`)
 		f.clock.Advance(52 * week)
 		f.clock.Advance(time.Second)
-		res, err := f.log.Put(ctx, employee, "e1", []byte(`{"v":1}`), jan, time.Time{}, alice)
+		res, err := f.log.Put(ctx, employee, "e1", []byte(`{"v":1}`), jan(), time.Time{}, alice())
 		if err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
@@ -298,7 +308,7 @@ func TestSweepEligibility(t *testing.T) {
 }
 
 func TestSweepHolds(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	// seed builds two employees and an invoice, everything superseded once and
@@ -313,9 +323,10 @@ func TestSweepHolds(t *testing.T) {
 
 	t.Run("given an active hold scoped to the kind", func(t *testing.T) {
 		f, now := seed(t)
-		if _, err := f.store.PlaceHold(ctx, chronicle.Hold{
-			ID: "matter-1", Kind: employee, Reason: "anticipated litigation", PlacedBy: alice,
-		}); err != nil {
+		_, err := f.store.PlaceHold(ctx, chronicle.Hold{
+			ID: "matter-1", Kind: employee, Reason: "anticipated litigation", PlacedBy: alice(),
+		})
+		if err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
 		}
 
@@ -346,7 +357,7 @@ func TestSweepHolds(t *testing.T) {
 		})
 
 		t.Run("when the hold is released and the sweep re-runs", func(t *testing.T) {
-			if _, err := f.store.ReleaseHold(ctx, "matter-1", bob, "matter settled"); err != nil {
+			if _, err := f.store.ReleaseHold(ctx, "matter-1", bob(), "matter settled"); err != nil {
 				t.Fatalf("ReleaseHold failed: %v", err)
 			}
 			// The store stamped the release with the wall clock, and a hold is
@@ -370,12 +381,13 @@ func TestSweepHolds(t *testing.T) {
 		// The operator asserts the duty attached a year before anyone placed
 		// the hold. FRCP 37(e)'s trigger is anticipation, judged after the
 		// fact; the hold must be placeable that way, and must bite.
-		if _, err := f.store.PlaceHold(ctx, chronicle.Hold{
+		_, err := f.store.PlaceHold(ctx, chronicle.Hold{
 			ID:            "matter-2",
 			Kind:          employee,
 			EffectiveFrom: now.AddDate(-1, 0, 0),
-			PlacedBy:      alice,
-		}); err != nil {
+			PlacedBy:      alice(),
+		})
+		if err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
 		}
 
@@ -394,9 +406,10 @@ func TestSweepHolds(t *testing.T) {
 
 	t.Run("given a hold that only takes effect in the future", func(t *testing.T) {
 		f, now := seed(t)
-		if _, err := f.store.PlaceHold(ctx, chronicle.Hold{
-			ID: "matter-3", Kind: employee, EffectiveFrom: now.Add(time.Hour), PlacedBy: alice,
-		}); err != nil {
+		_, err := f.store.PlaceHold(ctx, chronicle.Hold{
+			ID: "matter-3", Kind: employee, EffectiveFrom: now.Add(time.Hour), PlacedBy: alice(),
+		})
+		if err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
 		}
 		t.Run("when the sweep runs before that", func(t *testing.T) {
@@ -414,9 +427,10 @@ func TestSweepHolds(t *testing.T) {
 
 	t.Run("given a hold scoped to one entity", func(t *testing.T) {
 		f, now := seed(t)
-		if _, err := f.store.PlaceHold(ctx, chronicle.Hold{
-			ID: "matter-4", Kind: employee, EntityID: "e1", PlacedBy: alice,
-		}); err != nil {
+		_, err := f.store.PlaceHold(ctx, chronicle.Hold{
+			ID: "matter-4", Kind: employee, EntityID: "e1", PlacedBy: alice(),
+		})
+		if err != nil {
 			t.Fatalf("PlaceHold failed: %v", err)
 		}
 		t.Run("when the sweep runs", func(t *testing.T) {
@@ -436,7 +450,7 @@ func TestSweepHolds(t *testing.T) {
 	t.Run("given two active holds matching one record", func(t *testing.T) {
 		f, now := seed(t)
 		for _, id := range []string{"matter-first", "matter-second"} {
-			if _, err := f.store.PlaceHold(ctx, chronicle.Hold{ID: id, Kind: employee, PlacedBy: alice}); err != nil {
+			if _, err := f.store.PlaceHold(ctx, chronicle.Hold{ID: id, Kind: employee, PlacedBy: alice()}); err != nil {
 				t.Fatalf("PlaceHold failed: %v", err)
 			}
 		}
@@ -469,7 +483,7 @@ func TestSweepHolds(t *testing.T) {
 }
 
 func TestSweepArchiveHook(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	t.Run("given an archive hook", func(t *testing.T) {
@@ -518,7 +532,7 @@ func TestSweepArchiveHook(t *testing.T) {
 		t.Run("when the sweep executes", func(t *testing.T) {
 			_, err := retain.Execute(ctx, f.store, policy, now,
 				retain.WithArchive(func(context.Context, []chronicle.Record) error {
-					return errors.New("archive storage full")
+					return errArchiveStorageFull
 				}))
 			t.Run("then the sweep aborts and nothing was destroyed", func(t *testing.T) {
 				if err == nil {
@@ -573,7 +587,7 @@ func TestSweepArchiveHook(t *testing.T) {
 }
 
 func TestSweepTombstones(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	t.Run("given a chained entity with sweepable history", func(t *testing.T) {
@@ -614,7 +628,7 @@ func TestSweepTombstones(t *testing.T) {
 }
 
 func TestSweepFailurePaths(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	policy := []retain.Policy{{Kind: employee, KeepFor: week}}
 
 	seed := func(t *testing.T) (*fixture, time.Time) {

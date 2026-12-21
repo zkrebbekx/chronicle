@@ -40,45 +40,10 @@ func (s *Store) Delete(ctx context.Context, ids []chronicle.RecordID) (int, erro
 		}
 	}()
 
-	// Row-lock the targets and read what the tombstones will need. The lock
-	// matters: a concurrent Apply superseding one of these records between
-	// the check and the DELETE would otherwise race the current-record fence.
-	placeholders, args := idList(ids, 1)
-	args = append([]any{chronicle.MetaChain}, args...)
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id, kind, entity_id, valid_from, tx_from, tx_to IS NULL, meta->>$1 FROM `+s.qualified+
-			` WHERE id IN (`+placeholders+`) FOR UPDATE`, args...)
+	targets, err := s.lockDeletionTargets(ctx, tx, ids)
 	if err != nil {
-		return 0, fmt.Errorf("pgstore: read deletion targets: %w", err)
+		return 0, err
 	}
-	type doomed struct {
-		id        string
-		kind      string
-		entityID  string
-		validFrom sql.NullTime
-		txFrom    time.Time
-		chain     sql.NullString
-	}
-	var targets []doomed
-	for rows.Next() {
-		var (
-			d       doomed
-			current bool
-		)
-		if err := rows.Scan(&d.id, &d.kind, &d.entityID, &d.validFrom, &d.txFrom, &current, &d.chain); err != nil {
-			_ = rows.Close()
-			return 0, fmt.Errorf("pgstore: read deletion targets: %w", err)
-		}
-		if current {
-			_ = rows.Close()
-			return 0, &chronicle.DeleteError{RecordID: chronicle.RecordID(d.id), Err: chronicle.ErrCurrentRecord}
-		}
-		targets = append(targets, d)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("pgstore: read deletion targets: %w", err)
-	}
-	_ = rows.Close()
 	if len(targets) == 0 {
 		// Nothing named still exists; a retried sweep is a no-op, not an error.
 		return 0, tx.Commit()
@@ -94,15 +59,77 @@ func (s *Store) Delete(ctx context.Context, ids []chronicle.RecordID) (int, erro
 		return 0, fmt.Errorf("pgstore: delete: %w", err)
 	}
 
-	// Tombstones for the chained records, in the same transaction. ON
-	// CONFLICT DO NOTHING keeps a retried deletion from touching a tombstone
-	// already written — DeletedAt records the first destruction, and there is
-	// only ever one.
+	err = s.writeTombstones(ctx, tx, targets)
+	if err != nil {
+		return 0, err
+	}
+	err = tx.Commit()
+	if err != nil {
+		return 0, fmt.Errorf("pgstore: commit deletion: %w", err)
+	}
+	committed = true
+	return int(n), nil
+}
+
+// doomed is what a tombstone needs to know about a record being deleted.
+type doomed struct {
+	id        string
+	kind      string
+	entityID  string
+	validFrom sql.NullTime
+	txFrom    time.Time
+	chain     sql.NullString
+}
+
+// lockDeletionTargets row-locks the records named for deletion and reads what
+// the tombstones will need. The lock matters: a concurrent Apply superseding
+// one of these records between the check and the DELETE would otherwise race
+// the current-record fence. A current record among them is a
+// [*chronicle.DeleteError].
+func (s *Store) lockDeletionTargets(ctx context.Context, tx *sql.Tx, ids []chronicle.RecordID) ([]doomed, error) {
+	placeholders, args := idList(ids, 1)
+	args = append([]any{chronicle.MetaChain}, args...)
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, kind, entity_id, valid_from, tx_from, tx_to IS NULL, meta->>$1 FROM `+s.qualified+
+			` WHERE id IN (`+placeholders+`) FOR UPDATE`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("pgstore: read deletion targets: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var targets []doomed
+	for rows.Next() {
+		var (
+			d       doomed
+			current bool
+		)
+		err = rows.Scan(&d.id, &d.kind, &d.entityID, &d.validFrom, &d.txFrom, &current, &d.chain)
+		if err != nil {
+			return nil, fmt.Errorf("pgstore: read deletion targets: %w", err)
+		}
+		if current {
+			return nil, &chronicle.DeleteError{RecordID: chronicle.RecordID(d.id), Err: chronicle.ErrCurrentRecord}
+		}
+		targets = append(targets, d)
+	}
+	err = rows.Err()
+	if err != nil {
+		return nil, fmt.Errorf("pgstore: read deletion targets: %w", err)
+	}
+	return targets, nil
+}
+
+// writeTombstones inserts a tombstone for each chained target, in the
+// caller's transaction. ON CONFLICT DO NOTHING keeps a retried deletion from
+// touching a tombstone already written — DeletedAt records the first
+// destruction, and there is only ever one.
+func (s *Store) writeTombstones(ctx context.Context, tx *sql.Tx, targets []doomed) error {
 	var (
 		values strings.Builder
 		targs  []any
 	)
-	for _, d := range targets {
+	for i := range targets {
+		d := &targets[i]
 		if !d.chain.Valid || d.chain.String == "" {
 			continue
 		}
@@ -117,19 +144,15 @@ func (s *Store) Delete(ctx context.Context, ids []chronicle.RecordID) (int, erro
 		}
 		targs = append(targs, d.id, d.kind, d.entityID, validFrom, d.txFrom.UTC(), d.chain.String)
 	}
-	if values.Len() > 0 {
-		q := `INSERT INTO ` + s.tombs + ` (record_id, kind, entity_id, valid_from, tx_from, chain_hash) VALUES ` +
-			values.String() + ` ON CONFLICT (record_id) DO NOTHING`
-		if _, err := tx.ExecContext(ctx, q, targs...); err != nil {
-			return 0, fmt.Errorf("pgstore: write tombstones: %w", err)
-		}
+	if values.Len() == 0 {
+		return nil
 	}
-
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("pgstore: commit deletion: %w", err)
+	q := `INSERT INTO ` + s.tombs + ` (record_id, kind, entity_id, valid_from, tx_from, chain_hash) VALUES ` +
+		values.String() + ` ON CONFLICT (record_id) DO NOTHING`
+	if _, err := tx.ExecContext(ctx, q, targs...); err != nil {
+		return fmt.Errorf("pgstore: write tombstones: %w", err)
 	}
-	committed = true
-	return int(n), nil
+	return nil
 }
 
 // Tombstones implements [chronicle.Deleter], returning one entity's
@@ -244,8 +267,9 @@ func (s *Store) ReleaseHold(ctx context.Context, id string, by chronicle.Actor, 
 	// Nothing matched: either the hold does not exist, or it was already
 	// released. The distinction matters to the caller, so look.
 	var exists bool
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM `+s.holds+` WHERE id = $1)`, id).Scan(&exists); err != nil {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM `+s.holds+` WHERE id = $1)`, id).Scan(&exists)
+	if err != nil {
 		return chronicle.Hold{}, fmt.Errorf("pgstore: release hold %q: %w", id, err)
 	}
 	if exists {
@@ -302,14 +326,19 @@ func scanHold(sc scanner) (chronicle.Hold, error) {
 }
 
 // isUniqueViolation reports whether err is Postgres's 23505, raised when a
-// primary key or unique constraint rejects a row.
+// primary key or unique constraint rejects a row. The text fallback is for a
+// driver without SQLState, as in [isExclusionViolation].
 func isUniqueViolation(err error) bool {
 	var st sqlStater
 	if errors.As(err, &st) {
 		return st.SQLState() == "23505"
 	}
-	return strings.Contains(err.Error(), "23505") ||
-		strings.Contains(err.Error(), "duplicate key value violates unique constraint")
+	// ast-grep-ignore: no-error-string-matching
+	if strings.Contains(err.Error(), "23505") {
+		return true
+	}
+	// ast-grep-ignore: no-error-string-matching
+	return strings.Contains(err.Error(), "duplicate key value violates unique constraint")
 }
 
 // Compile-time assertions that the adapter carries the compliance

@@ -11,6 +11,7 @@ package auth
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 
 	"github.com/zkrebbekx/chronicle"
@@ -54,23 +55,31 @@ type entry struct {
 	principal Principal
 }
 
+// The errors New returns for a credential table that breaks an invariant.
+var (
+	errNoCredentials = errors.New("auth: no credentials configured")
+	errEmptyToken    = errors.New("auth: empty token")
+	errNoActorID     = errors.New("auth: token has no actor ID")
+	errUnknownRole   = errors.New("auth: unknown role")
+)
+
 // New builds an authenticator from the credential table. Config has already
 // validated the table; the checks here are the cheap invariants this package
 // itself depends on.
 func New(creds []Credential) (*Authenticator, error) {
 	if len(creds) == 0 {
-		return nil, fmt.Errorf("auth: no credentials configured")
+		return nil, errNoCredentials
 	}
 	a := &Authenticator{entries: make([]entry, 0, len(creds))}
 	for _, c := range creds {
 		if c.Token == "" {
-			return nil, fmt.Errorf("auth: empty token")
+			return nil, errEmptyToken
 		}
 		if c.Principal.Actor.ID == "" {
-			return nil, fmt.Errorf("auth: token has no actor ID")
+			return nil, errNoActorID
 		}
 		if c.Principal.Role != RoleWriter && c.Principal.Role != RoleAdmin {
-			return nil, fmt.Errorf("auth: unknown role %q", c.Principal.Role)
+			return nil, fmt.Errorf("%w %q", errUnknownRole, c.Principal.Role)
 		}
 		a.entries = append(a.entries, entry{
 			hash:      sha256.Sum256([]byte(c.Token)),

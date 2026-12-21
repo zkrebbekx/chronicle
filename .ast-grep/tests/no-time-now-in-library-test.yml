@@ -1,0 +1,9 @@
+id: no-time-now-in-library
+valid:
+  - |
+    func f(c Clock) time.Time { return c.Now() }
+invalid:
+  - |
+    func f() time.Time { return time.Now() }
+  - |
+    func f(t time.Time) time.Duration { return time.Since(t) }

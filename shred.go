@@ -82,6 +82,12 @@ type MemKeyring struct {
 	destroyed map[string]struct{}
 }
 
+// The errors the keyring and the sealing code return for malformed input.
+var (
+	errEmptySubject   = errors.New("subject is empty")
+	errSealedTooShort = errors.New("chronicle: open: sealed data shorter than a nonce and tag")
+)
+
 // NewMemKeyring returns an empty in-memory keyring.
 func NewMemKeyring() *MemKeyring {
 	return &MemKeyring{
@@ -96,7 +102,7 @@ func (k *MemKeyring) Key(ctx context.Context, subject string) ([]byte, error) {
 		return nil, err
 	}
 	if subject == "" {
-		return nil, &KeyError{Err: errors.New("subject is empty")}
+		return nil, &KeyError{Err: errEmptySubject}
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -126,7 +132,7 @@ func (k *MemKeyring) DestroyKey(ctx context.Context, subject string) error {
 		return err
 	}
 	if subject == "" {
-		return &KeyError{Err: errors.New("subject is empty")}
+		return &KeyError{Err: errEmptySubject}
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -211,7 +217,7 @@ func openData(key, sealed []byte, kind, entityID string) ([]byte, error) {
 		return nil, fmt.Errorf("chronicle: open: %w", err)
 	}
 	if len(sealed) < gcmNonceSize+gcm.Overhead() {
-		return nil, errors.New("chronicle: open: sealed data shorter than a nonce and tag")
+		return nil, errSealedTooShort
 	}
 	return gcm.Open(nil, sealed[:gcmNonceSize], sealed[gcmNonceSize:], aad(kind, entityID))
 }
@@ -248,7 +254,7 @@ func (l *Log) Decrypt(ctx context.Context, r Record) (Record, error) {
 // and a decrypted clone for encrypted ones.
 func (l *Log) decryptRecord(ctx context.Context, r *Record) (*Record, error) {
 	if r == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // a nil record is an absent state, and decrypts to one.
 	}
 	subject, encrypted := r.Meta[MetaSubject]
 	if !encrypted {

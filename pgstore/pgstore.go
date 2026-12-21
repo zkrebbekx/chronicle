@@ -124,7 +124,7 @@ func WithTable(name string) Option {
 // parameter form for an identifier.
 func New(db *sql.DB, opts ...Option) (*Store, error) {
 	if db == nil {
-		return nil, errors.New("pgstore: New requires a non-nil *sql.DB")
+		return nil, fmt.Errorf("pgstore: New: %w", errNilDB)
 	}
 	cfg := config{table: DefaultTable}
 	for _, opt := range opts {
@@ -166,7 +166,7 @@ func validTableName(table string) error {
 	}
 	if len(table)+len(tombsSuffix) > 63 {
 		return fmt.Errorf("pgstore: table name %q is too long to derive %q and %q from within "+
-			"Postgres's 63-byte identifier limit", table, table+holdsSuffix, table+tombsSuffix)
+			"Postgres's 63-byte identifier limit: %w", table, table+holdsSuffix, table+tombsSuffix, errInvalidName)
 	}
 	return nil
 }
@@ -274,10 +274,10 @@ func SchemaSQL(schema, table string) (string, error) {
 // input — is the only version of this that is obviously correct.
 func validIdentifier(what, name string) error {
 	if name == "" {
-		return fmt.Errorf("pgstore: %s name is empty", what)
+		return fmt.Errorf("pgstore: %s name is empty: %w", what, errInvalidName)
 	}
 	if len(name) > 63 {
-		return fmt.Errorf("pgstore: %s name %q is longer than Postgres allows", what, name)
+		return fmt.Errorf("pgstore: %s name %q is longer than Postgres allows: %w", what, name, errInvalidName)
 	}
 	for i := 0; i < len(name); i++ {
 		c := name[i]
@@ -286,11 +286,20 @@ func validIdentifier(what, name string) error {
 		case c >= '0' && c <= '9' && i > 0:
 		default:
 			return fmt.Errorf("pgstore: %s name %q is not a plain SQL identifier "+
-				"(letters, digits and underscores, not starting with a digit)", what, name)
+				"(letters, digits and underscores, not starting with a digit): %w", what, name, errInvalidName)
 		}
 	}
 	return nil
 }
+
+// The errors New, NewKeyring and the keyring return for bad input.
+var (
+	errNilDB        = errors.New("requires a non-nil *sql.DB")
+	errInvalidName  = errors.New("invalid SQL identifier")
+	errEmptySubject = errors.New("subject is empty")
+	errKeyVanished  = errors.New("key vanished between insert and read")
+	errKeyLength    = errors.New("stored key has the wrong length")
+)
 
 func quote(name string) string { return `"` + name + `"` }
 

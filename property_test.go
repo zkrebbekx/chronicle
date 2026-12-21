@@ -1,7 +1,6 @@
 package chronicle
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -34,38 +33,50 @@ func (r *rng) intn(n int) int {
 	if n <= 0 {
 		return 0
 	}
-	return int(r.next() % uint64(n))
+	// The remainder is below n, so it fits in an int.
+	return int(r.next() % uint64(n)) //nolint:gosec // G115: see above.
+}
+
+// markCovered records every probe that iv contains.
+func markCovered(covered map[time.Time]bool, iv Interval) {
+	for _, p := range probes() {
+		if iv.Contains(p) {
+			covered[p] = true
+		}
+	}
 }
 
 // grid is the set of instants the property test draws interval bounds from. A
 // small, shared grid is the point: it forces identical, adjacent, nested and
 // containing intervals to arise constantly, where bounds drawn from a wide
 // range would almost always be disjoint and exercise nothing.
-var grid = func() []time.Time {
+func grid() []time.Time {
 	out := make([]time.Time, 0, 9)
-	for k := 0; k < 9; k++ {
-		out = append(out, t0.AddDate(0, 0, 30*k))
+	for k := range 9 {
+		out = append(out, t0().AddDate(0, 0, 30*k))
 	}
 	return out
-}()
+}
 
 // probes are the instants at which valid-time coverage is checked: every grid
 // point, the midpoint of every gap between them, and instants far outside the
 // grid in both directions so that unbounded ends are actually probed.
-var probes = func() []time.Time {
+func probes() []time.Time {
 	out := []time.Time{
-		t0.AddDate(-50, 0, 0),
-		t0.AddDate(0, 0, -1),
+		t0().AddDate(-50, 0, 0),
+		t0().AddDate(0, 0, -1),
 	}
-	for i, g := range grid {
+	points := grid()
+	for i, g := range points {
 		out = append(out, g)
-		if i+1 < len(grid) {
-			out = append(out, g.Add(grid[i+1].Sub(g)/2))
+		if i+1 < len(points) {
+			out = append(out, g.Add(points[i+1].Sub(g)/2))
 		}
 	}
-	out = append(out, grid[len(grid)-1].AddDate(0, 0, 1), grid[len(grid)-1].AddDate(50, 0, 0))
+	last := points[len(points)-1]
+	out = append(out, last.AddDate(0, 0, 1), last.AddDate(50, 0, 0))
 	return out
-}()
+}
 
 // randomInterval draws a valid interval, deliberately including unbounded ends
 // (roughly one bound in five) and deliberately including malformed intervals,
@@ -73,10 +84,10 @@ var probes = func() []time.Time {
 func (r *rng) randomInterval() Interval {
 	var from, to time.Time
 	if r.intn(5) != 0 {
-		from = grid[r.intn(len(grid))]
+		from = grid()[r.intn(len(grid()))]
 	}
 	if r.intn(5) != 0 {
-		to = grid[r.intn(len(grid))]
+		to = grid()[r.intn(len(grid()))]
 	}
 	return Interval{From: from, To: to}
 }
@@ -85,13 +96,14 @@ func (r *rng) randomInterval() Interval {
 // record for the entity.
 func coveredProbes(t *testing.T, l *Log, entityID string) map[time.Time]bool {
 	t.Helper()
-	recs, err := l.History(context.Background(), employee, entityID, CurrentOnly())
+	recs, err := l.History(t.Context(), employee, entityID, CurrentOnly())
 	if err != nil {
 		t.Fatalf("History failed: %v", err)
 	}
 	out := map[time.Time]bool{}
-	for _, p := range probes {
-		for _, rec := range recs {
+	for _, p := range probes() {
+		for i := range recs {
+			rec := &recs[i]
 			if rec.Valid().Contains(p) {
 				out[p] = true
 				break
@@ -117,9 +129,9 @@ func TestPropertyInvariantsHoldOverRandomSequences(t *testing.T) {
 
 	for _, seed := range seeds {
 		t.Run(fmt.Sprintf("given a randomised write sequence from seed %#x", seed), func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			r := newRNG(seed)
-			clock := NewFixedClock(t0)
+			clock := NewFixedClock(t0())
 			store := NewMemStore()
 			l := NewLog(store, WithClock(clock))
 
@@ -134,11 +146,11 @@ func TestPropertyInvariantsHoldOverRandomSequences(t *testing.T) {
 
 			var writes, rejected int
 
-			for step := 0; step < steps; step++ {
+			for step := range steps {
 				entity := entities[r.intn(len(entities))]
 				iv := r.randomInterval()
 				actor := Actor{ID: fmt.Sprintf("actor-%d", r.intn(3))}
-				data := []byte(fmt.Sprintf(`{"step":%d}`, step))
+				data := fmt.Appendf(nil, `{"step":%d}`, step)
 
 				// Advance the clock sometimes but not always, so that runs of
 				// writes share a wall-clock instant and the ratchet is
@@ -154,23 +166,19 @@ func TestPropertyInvariantsHoldOverRandomSequences(t *testing.T) {
 					_, err = l.PutInterval(ctx, employee, entity, data, iv, actor)
 				}
 
-				if wantErr := iv.Validate() != nil; wantErr {
-					rejected++
-					if !errors.Is(err, ErrInvalidInterval) {
-						t.Fatalf("step %d: writing malformed interval %s = %v; want ErrInvalidInterval", step, iv, err)
-					}
+				wantErr := iv.Validate() != nil
+				switch {
+				case wantErr && !errors.Is(err, ErrInvalidInterval):
+					t.Fatalf("step %d: writing malformed interval %s = %v; want ErrInvalidInterval", step, iv, err)
+				case !wantErr && err != nil:
+					t.Fatalf("step %d: writing %s failed: %v", step, iv, err)
+				case wantErr:
 					// A rejected write must have changed nothing, so the
 					// coverage check below still applies unchanged.
-				} else {
+					rejected++
+				default:
 					writes++
-					if err != nil {
-						t.Fatalf("step %d: writing %s failed: %v", step, iv, err)
-					}
-					for _, p := range probes {
-						if iv.Contains(p) {
-							everCovered[entity][p] = true
-						}
-					}
+					markCovered(everCovered[entity], iv)
 				}
 
 				assertInvariants(t, store)
@@ -234,7 +242,7 @@ func pickInstantIn(iv Interval) time.Time {
 	case !iv.To.IsZero():
 		return iv.To.Add(-time.Nanosecond)
 	default:
-		return t0
+		return t0()
 	}
 }
 
@@ -253,8 +261,8 @@ func FuzzPutSequence(f *testing.F) {
 		if len(in) == 0 {
 			return
 		}
-		ctx := context.Background()
-		clock := NewFixedClock(t0)
+		ctx := t.Context()
+		clock := NewFixedClock(t0())
 		store := NewMemStore()
 		l := NewLog(store, WithClock(clock))
 
@@ -263,14 +271,14 @@ func FuzzPutSequence(f *testing.F) {
 			entity := fmt.Sprintf("e-%d", int(in[i])%3)
 
 			var from, to time.Time
-			if fi := int(in[i+1]); fi < len(grid)*2 {
-				if fi < len(grid) {
-					from = grid[fi]
+			if fi := int(in[i+1]); fi < len(grid())*2 {
+				if fi < len(grid()) {
+					from = grid()[fi]
 				}
 			}
-			if ti := int(in[i+2]); ti < len(grid)*2 {
-				if ti < len(grid) {
-					to = grid[ti]
+			if ti := int(in[i+2]); ti < len(grid())*2 {
+				if ti < len(grid()) {
+					to = grid()[ti]
 				}
 			}
 
@@ -282,9 +290,9 @@ func FuzzPutSequence(f *testing.F) {
 			iv := Interval{From: from, To: to}
 			var err error
 			if flags&2 != 0 {
-				_, err = l.CorrectInterval(ctx, employee, entity, []byte(`{}`), iv, alice)
+				_, err = l.CorrectInterval(ctx, employee, entity, []byte(`{}`), iv, alice())
 			} else {
-				_, err = l.PutInterval(ctx, employee, entity, []byte(`{}`), iv, alice)
+				_, err = l.PutInterval(ctx, employee, entity, []byte(`{}`), iv, alice())
 			}
 
 			if wantErr := iv.Validate() != nil; wantErr {

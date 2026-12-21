@@ -18,11 +18,11 @@ func must[T any](v T, err error) T {
 	return v
 }
 
-var (
-	march = time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	april = time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	june  = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-)
+func march() time.Time { return time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC) }
+
+func april() time.Time { return time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC) }
+
+func june() time.Time { return time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC) }
 
 // A log records what an entity was, and answers questions about it at any
 // point on either time axis.
@@ -34,7 +34,7 @@ func Example() {
 	// Alice's salary is 50000 from 1 March, with no known end.
 	_, err := log.Put(ctx, "employee", "alice",
 		[]byte(`{"salary":50000}`),
-		march, time.Time{}, hr)
+		march(), time.Time{}, hr)
 	if err != nil {
 		panic(err)
 	}
@@ -53,19 +53,19 @@ func Example() {
 // we are recorded as having believed then.
 func ExampleLog_Correct() {
 	ctx := context.Background()
-	clock := chronicle.NewFixedClock(march)
+	clock := chronicle.NewFixedClock(march())
 	log := chronicle.NewLog(chronicle.NewMemStore(), chronicle.WithClock(clock))
 	hr := chronicle.Actor{ID: "u-42", Name: "Dana"}
 
 	// In March we record 50000, effective 1 March.
-	first := must(log.Put(ctx, "employee", "alice", []byte(`{"salary":50000}`), march, time.Time{}, hr))
+	first := must(log.Put(ctx, "employee", "alice", []byte(`{"salary":50000}`), march(), time.Time{}, hr))
 
 	// In April we discover the figure was wrong: it was always 60000.
-	clock.Set(april)
-	must(log.Correct(ctx, "employee", "alice", []byte(`{"salary":60000}`), march, time.Time{}, hr))
+	clock.Set(april())
+	must(log.Correct(ctx, "employee", "alice", []byte(`{"salary":60000}`), march(), time.Time{}, hr))
 
-	now := must(log.Get(ctx, "employee", "alice", chronicle.ValidAt(march)))
-	then := must(log.Get(ctx, "employee", "alice", chronicle.As{ValidAt: march, TxAt: first.TxAt}))
+	now := must(log.Get(ctx, "employee", "alice", chronicle.ValidAt(march())))
+	then := must(log.Get(ctx, "employee", "alice", chronicle.As{ValidAt: march(), TxAt: first.TxAt}))
 
 	fmt.Printf("we now believe March was:      %s\n", now.Data)
 	fmt.Printf("in March we believed it was:   %s\n", then.Data)
@@ -83,12 +83,13 @@ func ExampleLog_Put_overlap() {
 	hr := chronicle.Actor{ID: "u-42"}
 
 	// A grade held from March, indefinitely.
-	must(log.Put(ctx, "employee", "alice", []byte(`{"grade":"L3"}`), march, time.Time{}, hr))
+	must(log.Put(ctx, "employee", "alice", []byte(`{"grade":"L3"}`), march(), time.Time{}, hr))
 	// A temporary promotion covering only April to June.
-	must(log.Put(ctx, "employee", "alice", []byte(`{"grade":"L4"}`), april, june, hr))
+	must(log.Put(ctx, "employee", "alice", []byte(`{"grade":"L4"}`), april(), june(), hr))
 
 	timeline := must(log.Timeline(ctx, "employee", "alice", chronicle.Now()))
-	for _, r := range timeline {
+	for i := range timeline {
+		r := &timeline[i]
 		fmt.Printf("%s %s\n", r.Valid(), r.Data)
 	}
 
@@ -102,19 +103,19 @@ func ExampleLog_Put_overlap() {
 // objects.
 func ExampleLog_Diff() {
 	ctx := context.Background()
-	clock := chronicle.NewFixedClock(march)
+	clock := chronicle.NewFixedClock(march())
 	log := chronicle.NewLog(chronicle.NewMemStore(), chronicle.WithClock(clock))
 	hr := chronicle.Actor{ID: "u-42"}
 
 	before := must(log.Put(ctx, "employee", "alice",
-		[]byte(`{"salary":50000,"address":{"city":"Leeds"}}`), march, time.Time{}, hr))
-	clock.Set(april)
+		[]byte(`{"salary":50000,"address":{"city":"Leeds"}}`), march(), time.Time{}, hr))
+	clock.Set(april())
 	after := must(log.Correct(ctx, "employee", "alice",
-		[]byte(`{"salary":60000,"address":{"city":"York"},"tenured":true}`), march, time.Time{}, hr))
+		[]byte(`{"salary":60000,"address":{"city":"York"},"tenured":true}`), march(), time.Time{}, hr))
 
 	delta, err := log.Diff(ctx, "employee", "alice",
-		chronicle.As{ValidAt: march, TxAt: before.TxAt},
-		chronicle.As{ValidAt: march, TxAt: after.TxAt})
+		chronicle.As{ValidAt: march(), TxAt: before.TxAt},
+		chronicle.As{ValidAt: march(), TxAt: after.TxAt})
 	if err != nil {
 		panic(err)
 	}
@@ -134,9 +135,9 @@ func ExampleLog_Query() {
 	log := chronicle.NewLog(chronicle.NewMemStore())
 	hr := chronicle.Actor{ID: "u-42"}
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		id := fmt.Sprintf("e-%d", i)
-		must(log.Put(ctx, "employee", id, []byte(`{"v":1}`), march, april, hr))
+		must(log.Put(ctx, "employee", id, []byte(`{"v":1}`), march(), april(), hr))
 	}
 
 	var cursor chronicle.Cursor
@@ -169,7 +170,7 @@ func ExampleLog_Put_actorRequired() {
 	ctx := context.Background()
 	log := chronicle.NewLog(chronicle.NewMemStore())
 
-	_, err := log.Put(ctx, "employee", "alice", []byte(`{}`), march, april, chronicle.Actor{})
+	_, err := log.Put(ctx, "employee", "alice", []byte(`{}`), march(), april(), chronicle.Actor{})
 	fmt.Println(errors.Is(err, chronicle.ErrMissingActor))
 
 	// Output:
@@ -178,13 +179,13 @@ func ExampleLog_Put_actorRequired() {
 
 // An unbounded end is the zero time, on either axis.
 func ExampleInterval() {
-	bounded := chronicle.Between(march, june)
-	openEnded := chronicle.Since(march)
+	bounded := chronicle.Between(march(), june())
+	openEnded := chronicle.Since(march())
 
 	fmt.Println(bounded)
 	fmt.Println(openEnded)
 	fmt.Println(openEnded.Contains(time.Date(2126, 1, 1, 0, 0, 0, 0, time.UTC)))
-	fmt.Println(bounded.Overlaps(chronicle.Since(june))) // adjacent, not overlapping
+	fmt.Println(bounded.Overlaps(chronicle.Since(june()))) // adjacent, not overlapping
 
 	// Output:
 	// [2026-03-01T00:00:00Z, 2026-06-01T00:00:00Z)

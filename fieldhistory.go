@@ -213,37 +213,18 @@ func (l *Log) FieldHistory(ctx context.Context, kind, entityID, path string, as 
 	// is paged so a deep history does not have to be held in memory at once.
 	q := Query{Kind: kind, EntityID: entityID, ValidAt: valid, Limit: fieldHistoryPage}
 
-	var (
-		revisions []FieldRevision
-		prev      FieldValue // absent: before any belief was recorded, the field did not exist
-	)
+	w := fieldWalk{path: path, tokens: tokens}
 	for {
 		page, cursor, err := l.store.Query(ctx, q)
 		if err != nil {
 			return nil, err
 		}
 		for i := range page {
-			rec := &page[i]
-			vals, err := l.fieldValues(ctx, rec)
+			vals, err := l.fieldValues(ctx, &page[i])
 			if err != nil {
 				return nil, err
 			}
-			value, present := valueAtPointer(vals, tokens)
-			cur := FieldValue{Value: value, Present: present}
-			if !prev.equal(cur) {
-				revisions = append(revisions, FieldRevision{
-					Path:      path,
-					From:      prev,
-					To:        cur,
-					TxAt:      rec.TxFrom,
-					ValidFrom: rec.ValidFrom,
-					ValidTo:   rec.ValidTo,
-					Actor:     rec.Actor,
-					Reason:    rec.Reason,
-					Intent:    rec.Intent,
-				})
-			}
-			prev = cur
+			w.add(&page[i], vals)
 		}
 		if cursor.IsZero() {
 			break
@@ -252,9 +233,40 @@ func (l *Log) FieldHistory(ctx context.Context, kind, entityID, path string, as 
 	}
 
 	if o.descending {
-		slices.Reverse(revisions)
+		slices.Reverse(w.revisions)
 	}
-	return revisions, nil
+	return w.revisions, nil
+}
+
+// fieldWalk folds the beliefs that covered one valid point, in transaction
+// order, into the revisions of one field.
+type fieldWalk struct {
+	path      string
+	tokens    []string
+	revisions []FieldRevision
+	// prev starts absent: before any belief was recorded, the field did not
+	// exist.
+	prev FieldValue
+}
+
+// add folds in the next belief, rec, whose decoded values are vals.
+func (w *fieldWalk) add(rec *Record, vals map[string]any) {
+	value, present := valueAtPointer(vals, w.tokens)
+	cur := FieldValue{Value: value, Present: present}
+	if !w.prev.equal(cur) {
+		w.revisions = append(w.revisions, FieldRevision{
+			Path:      w.path,
+			From:      w.prev,
+			To:        cur,
+			TxAt:      rec.TxFrom,
+			ValidFrom: rec.ValidFrom,
+			ValidTo:   rec.ValidTo,
+			Actor:     rec.Actor,
+			Reason:    rec.Reason,
+			Intent:    rec.Intent,
+		})
+	}
+	w.prev = cur
 }
 
 // fieldValues decrypts a record if it is sealed for a subject, then decodes it
